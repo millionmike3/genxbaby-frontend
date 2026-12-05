@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { Suspense } from "react";
 import { useRouter } from "next/navigation";
@@ -9,17 +9,46 @@ function ReviewForm() {
   const [form, setForm] = useState<any>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [formLoaded, setFormLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
-    const saved = localStorage.getItem("1003");
-    if (saved) setForm(JSON.parse(saved));
+    try {
+      const saved = localStorage.getItem("1003");
+      if (!saved) throw new Error("No saved application was found. Return to your application and try again.");
+      const parsed = JSON.parse(saved);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Saved application data is invalid.");
+      setForm(parsed);
+    } catch (err) {
+      console.error(err);
+      setLoadError(err instanceof Error ? err.message : "Unable to load your saved application.");
+    } finally {
+      setFormLoaded(true);
+    }
   }, []);
 
   function edit(path: string) {
     router.push(`/borrower-app/application/${path}`);
   }
 
+  function employmentTypeLabel(value: string) {
+    const labels: Record<string, string> = {
+      W2: "W-2 Employee",
+      SELF_EMPLOYED: "Self-Employed",
+      CONTRACTOR: "1099 Contractor",
+      GIG_WORKER: "Gig Worker",
+      MILITARY: "Military",
+    };
+
+    return labels[value] || value || "";
+  }
   async function submit() {
+    if (!formLoaded || loadError) return;
+    const allowedEmploymentTypes = ["W2", "SELF_EMPLOYED", "CONTRACTOR", "GIG_WORKER", "MILITARY"];
+    if (!allowedEmploymentTypes.includes(form.employmentType)) {
+      setError("Select an employment type before submitting your application.");
+      return;
+    }
     setSubmitting(true);
     setError("");
 
@@ -38,8 +67,14 @@ function ReviewForm() {
         return;
       }
 
+      if (!json.applicationId || !json.underwritingCaseId) {
+        throw new Error("Submission succeeded but the application identifiers were not returned.");
+      }
+
       localStorage.removeItem("1003");
-      router.push("/borrower-app/borrower-app/application/success");
+      router.push(
+        `/borrower-app/application/${encodeURIComponent(json.applicationId)}/success?applicationId=${encodeURIComponent(json.applicationId)}&uwId=${encodeURIComponent(json.underwritingCaseId)}`
+      );
     } catch (err) {
       console.error(err);
       setError("Unexpected error submitting application.");
@@ -79,7 +114,7 @@ function ReviewForm() {
         fields={[
           ["Name", `${form.firstName || ""} ${form.middleName || ""} ${form.lastName || ""}`],
           ["Alternate Names", form.altNames],
-          ["SSN", form.ssn],
+          ["SSN", form.ssn ? "•••••••••" : ""],
           ["Date of Birth", form.dob],
           ["Citizenship", form.citizenship],
           ["Email", form.email],
@@ -93,14 +128,38 @@ function ReviewForm() {
         title="Employment & Income"
         onEdit={() => edit("employment")}
         fields={[
+          ["Employment Type", employmentTypeLabel(form.employmentType)],
           ["Employer Name", form.empName],
           ["Position", form.empTitle],
           ["Start Date", form.empStart],
           ["Years in Line of Work", form.empYears],
-          ["Base Income", form.empBase],
-          ["Bonus", form.empBonus],
-          ["Commission", form.empCommission],
-          ["Other Income", form.empOther],
+          ["Months in Line of Work", form.empMonths],
+          ["Ownership Share", form.employmentType === "SELF_EMPLOYED" ? form.empOwnership : ""],
+          ["Base Income ($/month)", form.empBase],
+          ["Overtime ($/month)", form.empOvertime],
+          ["Bonus ($/month)", form.empBonus],
+          ["Commission ($/month)", form.empCommission],
+          ["Other Employment Income ($/month)", form.empOther],
+          ["Military Entitlements ($/month)", form.empMilitary],
+          ...(form.hasAdditionalEmployment ? [
+            ["Additional Employment Type", employmentTypeLabel(form.addEmpType)],
+            ["Additional Employer", form.addEmpName],
+            ["Additional Position", form.addEmpTitle],
+            ["Additional Start Date", form.addEmpStart],
+            ["Additional Base Income ($/month)", form.addEmpBase],
+          ] : []),
+          ...(form.hasPrevEmployment ? [
+            ["Previous Employment Type", employmentTypeLabel(form.prevEmpType)],
+            ["Previous Employer", form.prevEmpName],
+            ["Previous Position", form.prevEmpTitle],
+            ["Previous Start Date", form.prevEmpStart],
+            ["Previous End Date", form.prevEmpEnd],
+            ["Previous Gross Monthly Income", form.prevEmpIncome],
+          ] : []),
+          ...(form.hasOtherIncome ? [
+            ["Other Income Source", form.otherIncomeSource],
+            ["Other Source Monthly Income", form.otherIncomeAmount],
+          ] : []),
         ]}
       />
 
@@ -164,14 +223,14 @@ function ReviewForm() {
         ]}
       />
 
-      {error && <p className="text-red-500">{error}</p>}
+      {(loadError || error) && <p className="text-red-500">{loadError || error}</p>}
 
       <button
         onClick={submit}
-        disabled={submitting}
+        disabled={submitting || !formLoaded || !!loadError}
         className="bg-[#3CF46B] text-black px-6 py-4 rounded-lg font-bold text-lg hover:bg-[#32d05f] transition"
       >
-        {submitting ? "Submitting..." : "Submit Application"}
+        {!formLoaded ? "Loading Application..." : submitting ? "Submitting..." : "Submit Application"}
       </button>
     </div>
   );
@@ -194,7 +253,7 @@ function ReviewSection({ title, fields, onEdit }: any) {
         {fields.map(([label, value]: any, idx: number) => (
           <p key={idx} className="text-slate-300">
             <span className="font-semibold">{label}:</span>{" "}
-            {value !== undefined && value !== "" ? value.toString() : "—"}
+            {value !== undefined && value !== "" ? value.toString() : "â€”"}
           </p>
         ))}
       </div>
@@ -209,3 +268,4 @@ export default function ReviewPage() {
     </Suspense>
   );
 }
+

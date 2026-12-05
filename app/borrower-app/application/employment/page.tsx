@@ -39,6 +39,19 @@ export default function EmploymentPage() {
           onChange={(e) => update("empName", e.target.value)}
         />
 
+        <Select
+          label="Employment Type"
+          value={form.employmentType || ""}
+          options={[
+            { label: "W-2 Employee", value: "W2" },
+            { label: "Self-Employed", value: "SELF_EMPLOYED" },
+            { label: "1099 Contractor", value: "CONTRACTOR" },
+            { label: "Gig Worker", value: "GIG_WORKER" },
+            { label: "Military", value: "MILITARY" },
+          ]}
+          onChange={(e) => update("employmentType", e.target.value)}
+        />
+
         <Input label="Employer Phone"
           value={form.empPhone || ""}
           onChange={(e) => update("empPhone", e.target.value)}
@@ -87,13 +100,7 @@ export default function EmploymentPage() {
           onChange={(e) => update("empRelated", e.target.checked)}
         />
 
-        <Checkbox
-          label="I am the business owner or self-employed"
-          checked={form.empSelf || false}
-          onChange={(e) => update("empSelf", e.target.checked)}
-        />
-
-        {form.empSelf && (
+        {form.employmentType === "SELF_EMPLOYED" && (
           <Select
             label="Ownership Share"
             value={form.empOwnership || ""}
@@ -101,7 +108,6 @@ export default function EmploymentPage() {
             onChange={(e) => update("empOwnership", e.target.value)}
           />
         )}
-
         <h3 className="text-lg font-semibold text-[#3CF46B] mt-6">
           Gross Monthly Income
         </h3>
@@ -147,6 +153,18 @@ export default function EmploymentPage() {
 
         {form.hasAdditionalEmployment && (
           <>
+            <Select
+              label="Additional Employment Type"
+              value={form.addEmpType || ""}
+              options={[
+                { label: "W-2 Employee", value: "W2" },
+                { label: "Self-Employed", value: "SELF_EMPLOYED" },
+                { label: "1099 Contractor", value: "CONTRACTOR" },
+                { label: "Gig Worker", value: "GIG_WORKER" },
+                { label: "Military", value: "MILITARY" },
+              ]}
+              onChange={(e) => update("addEmpType", e.target.value)}
+            />
             <Input label="Employer Name"
               value={form.addEmpName || ""}
               onChange={(e) => update("addEmpName", e.target.value)}
@@ -185,6 +203,18 @@ export default function EmploymentPage() {
 
         {form.hasPrevEmployment && (
           <>
+            <Select
+              label="Previous Employment Type"
+              value={form.prevEmpType || ""}
+              options={[
+                { label: "W-2 Employee", value: "W2" },
+                { label: "Self-Employed", value: "SELF_EMPLOYED" },
+                { label: "1099 Contractor", value: "CONTRACTOR" },
+                { label: "Gig Worker", value: "GIG_WORKER" },
+                { label: "Military", value: "MILITARY" },
+              ]}
+              onChange={(e) => update("prevEmpType", e.target.value)}
+            />
             <Input label="Employer Name"
               value={form.prevEmpName || ""}
               onChange={(e) => update("prevEmpName", e.target.value)}
@@ -304,9 +334,15 @@ function Select({ label, options, value, onChange }: any) {
         onChange={onChange}
       >
         <option value="">Select…</option>
-        {options.map((o: string) => (
-          <option key={o} value={o}>{o}</option>
-        ))}
+        {options.map((o: any) => {
+          const optionLabel = typeof o === "string" ? o : o.label;
+          const optionValue = typeof o === "string" ? o : o.value;
+          return (
+            <option key={optionValue} value={optionValue}>
+              {optionLabel}
+            </option>
+          );
+        })}
       </select>
     </div>
   );

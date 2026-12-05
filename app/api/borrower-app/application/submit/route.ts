@@ -1,222 +1,534 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-// import { sendEmail } from "@/lib/email";
+
+const allowedEmploymentTypes = [
+  "W2",
+  "SELF_EMPLOYED",
+  "CONTRACTOR",
+  "GIG_WORKER",
+  "MILITARY",
+] as const;
+
+type EmploymentType = (typeof allowedEmploymentTypes)[number];
+
+function isEmploymentType(value: unknown): value is EmploymentType {
+  return (
+    typeof value === "string" &&
+    allowedEmploymentTypes.includes(value as EmploymentType)
+  );
+}
+
+function optionalAmount(value: unknown): number | null {
+  if (value === undefined || value === null || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function amountOrZero(value: number | null): number {
+  return value ?? 0;
+}
+
+function optionalDate(value: unknown): Date | null {
+  if (value === undefined || value === null || value === "") return null;
+  const parsed = new Date(String(value));
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function isDateInputValid(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    optionalDate(value) !== null
+  );
+}
+
+function rounded(value: number): number {
+  return Math.round(value);
+}
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
 
-    // -----------------------------
-    // 1. Upsert Borrower (fixes P2002)
-    // -----------------------------
-    const borrower = await prisma.borrower.upsert({
-      where: { email: body.email },
-      update: {
-        phone: body.cellPhone ?? body.homePhone ?? null,
-        fullName: `${body.firstName} ${body.lastName}`,
-      },
-      create: {
-        firstName: body.firstName,
-        middleName: body.middleName ?? null,
-        lastName: body.lastName,
-        fullName: `${body.firstName} ${body.lastName}`,
-        email: body.email,
-        phone: body.cellPhone ?? body.homePhone ?? null,
-        ssn: body.ssn,
-        dob: new Date(body.dob),
-        citizenship: body.citizenship ?? null,
-      },
-    });
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { success: false, error: "A valid application payload is required." },
+        { status: 400 }
+      );
+    }
 
-    // -----------------------------
-    // 2. Create Application
-    // -----------------------------
-    const application = await prisma.application.create({
-      data: {
-        borrowerId: borrower.id,
+    const employmentType = body.employmentType;
 
-        loanAmount: body.loanAmount ? Number(body.loanAmount) : null,
-        loanPurpose: body.loanPurpose ?? null,
+    if (!isEmploymentType(employmentType)) {
+      return NextResponse.json(
+        { success: false, error: "A valid employment type is required." },
+        { status: 400 }
+      );
+    }
 
-        propertyAddress: body.propertyAddress ?? null,
-        propertyCity: body.propertyCity ?? null,
-        propertyState: body.propertyState ?? null,
-        propertyZip: body.propertyZip ?? null,
-        propertyCounty: body.propertyCounty ?? null,
+    const hasAdditionalEmployment = body.hasAdditionalEmployment === true;
+    const hasPreviousEmployment = body.hasPrevEmployment === true;
 
-        units: body.units ? Number(body.units) : null,
-        occupancy: body.occupancy ?? null,
-        propertyType: body.propertyType ?? null,
+    if (
+      typeof body.empName !== "string" ||
+      !body.empName.trim()
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Current employer name is required." },
+        { status: 400 }
+      );
+    }
 
-        status: "SUBMITTED",
-        full1003Json: body,
-      },
-    });
+    if (
+      hasAdditionalEmployment &&
+      (
+        typeof body.addEmpName !== "string" ||
+        !body.addEmpName.trim() ||
+        !isEmploymentType(body.addEmpType)
+      )
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Additional employment requires an employer name and valid employment type." },
+        { status: 400 }
+      );
+    }
 
-    // -----------------------------
-    // 3. BorrowerProfile
-    // -----------------------------
-    await prisma.borrowerProfile.create({
-      data: {
-        borrowerId: borrower.id,
+    if (
+      hasPreviousEmployment &&
+      (
+        typeof body.prevEmpName !== "string" ||
+        !body.prevEmpName.trim() ||
+        !isEmploymentType(body.prevEmpType)
+      )
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Previous employment requires an employer name and valid employment type." },
+        { status: 400 }
+      );
+    }
+
+    const yearsRaw = body.empYears;
+    const monthsRaw = body.empMonths;
+
+    const yearsValue =
+      yearsRaw === undefined || yearsRaw === null || yearsRaw === ""
+        ? 0
+        : Number(yearsRaw);
+
+    const monthsValue =
+      monthsRaw === undefined || monthsRaw === null || monthsRaw === ""
+        ? 0
+        : Number(monthsRaw);
+
+    if (
+      !Number.isFinite(yearsValue) ||
+      yearsValue < 0 ||
+      !Number.isInteger(monthsValue) ||
+      monthsValue < 0 ||
+      monthsValue > 11
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Employment experience must contain valid years and months." },
+        { status: 400 }
+      );
+    }
+
+    const hasIndustryExperience =
+      (yearsRaw !== undefined && yearsRaw !== null && yearsRaw !== "") ||
+      (monthsRaw !== undefined && monthsRaw !== null && monthsRaw !== "");
+
+    const yearsInIndustry = hasIndustryExperience
+      ? Number((yearsValue + monthsValue / 12).toFixed(2))
+      : null;
+
+    const amountFields = [
+      "empBase",
+      "empOvertime",
+      "empBonus",
+      "empCommission",
+      "empMilitary",
+      "empOther",
+      "addEmpBase",
+      "prevEmpIncome",
+      "otherIncomeAmount",
+    ] as const;
+
+    const amounts: Record<(typeof amountFields)[number], number | null> =
+      {} as Record<(typeof amountFields)[number], number | null>;
+
+    for (const field of amountFields) {
+      const value = optionalAmount(body[field]);
+
+      if (
+        body[field] !== undefined &&
+        body[field] !== null &&
+        body[field] !== "" &&
+        (value === null || value < 0)
+      ) {
+        return NextResponse.json(
+          { success: false, error: `The monthly amount for ${field} must be a valid nonnegative number.` },
+          { status: 400 }
+        );
+      }
+
+      amounts[field] = value;
+    }
+
+    const currentStartDate = optionalDate(body.empStart);
+    const additionalStartDate = optionalDate(body.addEmpStart);
+    const previousStartDate = optionalDate(body.prevEmpStart);
+    const previousEndDate = optionalDate(body.prevEmpEnd);
+
+    if (
+      !isDateInputValid(body.empStart) ||
+      !isDateInputValid(body.addEmpStart) ||
+      !isDateInputValid(body.prevEmpStart) ||
+      !isDateInputValid(body.prevEmpEnd)
+    ) {
+      return NextResponse.json(
+        { success: false, error: "One or more employment dates are invalid." },
+        { status: 400 }
+      );
+    }
+
+    const currentBase = amountOrZero(amounts.empBase);
+    const currentOvertime = amountOrZero(amounts.empOvertime);
+    const currentBonus = amountOrZero(amounts.empBonus);
+    const currentCommission = amountOrZero(amounts.empCommission);
+    const currentMilitary = amountOrZero(amounts.empMilitary);
+    const currentOther = amountOrZero(amounts.empOther);
+
+    const currentMonthlyTotal =
+      currentBase +
+      currentOvertime +
+      currentBonus +
+      currentCommission +
+      currentMilitary +
+      currentOther;
+
+    const additionalBase = hasAdditionalEmployment
+      ? amountOrZero(amounts.addEmpBase)
+      : 0;
+
+
+    const otherSourceIncome = amountOrZero(amounts.otherIncomeAmount);
+
+    const additionalType = hasAdditionalEmployment
+      ? (body.addEmpType as EmploymentType)
+      : null;
+
+    const currentEmploymentOther =
+      currentMilitary + currentOther;
+
+
+    let w2Monthly = 0;
+    let contractorMonthly = 0;
+    let selfEmploymentMonthly = 0;
+    let otherEmploymentMonthly = 0;
+
+    if (employmentType === "MILITARY") {
+      otherEmploymentMonthly += currentMonthlyTotal;
+    } else {
+      const currentClassifiedIncome =
+        currentMonthlyTotal - currentEmploymentOther;
+
+      if (employmentType === "W2") {
+        w2Monthly += currentClassifiedIncome;
+      } else if (
+        employmentType === "CONTRACTOR" ||
+        employmentType === "GIG_WORKER"
+      ) {
+        contractorMonthly += currentClassifiedIncome;
+      } else if (employmentType === "SELF_EMPLOYED") {
+        selfEmploymentMonthly += currentClassifiedIncome;
+      }
+
+      otherEmploymentMonthly += currentEmploymentOther;
+    }
+
+    if (hasAdditionalEmployment && additionalType) {
+      if (additionalType === "W2") {
+        w2Monthly += additionalBase;
+      } else if (
+        additionalType === "CONTRACTOR" ||
+        additionalType === "GIG_WORKER"
+      ) {
+        contractorMonthly += additionalBase;
+      } else if (additionalType === "SELF_EMPLOYED") {
+        selfEmploymentMonthly += additionalBase;
+      } else if (additionalType === "MILITARY") {
+        otherEmploymentMonthly += additionalBase;
+      }
+    }
+
+    const totalCurrentMonthly =
+      currentMonthlyTotal +
+      additionalBase +
+      otherSourceIncome;
+
+    const otherIncomeMonthly =
+      otherEmploymentMonthly + otherSourceIncome;
+
+    const borrowerIncomeData = {
+      w2IncomeMonthly: rounded(w2Monthly),
+      contractorIncomeMonthly: rounded(contractorMonthly),
+      selfEmploymentIncomeMonthly: rounded(selfEmploymentMonthly),
+      otherIncomeMonthly: rounded(otherIncomeMonthly),
+      totalIncomeMonthly: rounded(totalCurrentMonthly),
+    };
+
+    const result = await prisma.$transaction(async (tx) => {
+      // 1. Borrower
+      const borrower = await tx.borrower.upsert({
+        where: { email: body.email },
+        update: {
+          phone: body.cellPhone ?? body.homePhone ?? null,
+          fullName: `${body.firstName} ${body.lastName}`,
+        },
+        create: {
+          firstName: body.firstName,
+          middleName: body.middleName ?? null,
+          lastName: body.lastName,
+          fullName: `${body.firstName} ${body.lastName}`,
+          email: body.email,
+          phone: body.cellPhone ?? body.homePhone ?? null,
+          ssn: body.ssn,
+          dob: new Date(body.dob),
+          citizenship: body.citizenship ?? null,
+        },
+      });
+
+      // 2. Application
+      const application = await tx.application.create({
+        data: {
+          borrowerId: borrower.id,
+          loanAmount: body.loanAmount ? Number(body.loanAmount) : null,
+          loanPurpose: body.loanPurpose ?? null,
+          incomeMonthly: rounded(totalCurrentMonthly),
+          propertyAddress: body.propertyAddress ?? null,
+          propertyCity: body.propertyCity ?? null,
+          propertyState: body.propertyState ?? null,
+          propertyZip: body.propertyZip ?? null,
+          propertyCounty: body.propertyCounty ?? null,
+          units: body.units ? Number(body.units) : null,
+          occupancy: body.occupancy ?? null,
+          propertyType: body.propertyType ?? null,
+          status: "SUBMITTED",
+          full1003Json: body,
+        },
+      });
+
+      // 3. Borrower profile
+      await tx.borrowerProfile.create({
+        data: {
+          borrowerId: borrower.id,
+          applicationId: application.id,
+          firstName: body.firstName,
+          middleInitial: body.middleInitial ?? null,
+          lastName: body.lastName,
+          suffix: body.suffix ?? null,
+          dob: new Date(body.dob),
+          ssn: body.ssn,
+          phone: body.cellPhone ?? body.homePhone ?? null,
+          email: body.email,
+          address: body.mailingAddress ?? body.propertyAddress ?? "",
+          city: body.mailingCity ?? body.propertyCity ?? "",
+          state: body.mailingState ?? body.propertyState ?? "",
+          zip: body.mailingZip ?? body.propertyZip ?? "",
+          yearsAtAddress: body.yearsAtAddress
+            ? Number(body.yearsAtAddress)
+            : null,
+        },
+      });
+
+      // 4. Current employment
+      await tx.borrowerEmployment.create({
+        data: {
+          borrowerId: borrower.id,
+          applicationId: application.id,
+          employerName: body.empName.trim(),
+          employerPhone: body.empPhone ?? null,
+          employerAddress1: body.empStreet ?? null,
+          employerCity: body.empCity ?? null,
+          employerState: body.empState ?? null,
+          employerZip: body.empZip ?? null,
+          employmentType,
+          employmentStatus: "CURRENT",
+          title: body.empTitle ?? null,
+          startDate: currentStartDate,
+          yearsInIndustry,
+          baseIncome: amounts.empBase,
+          overtimeIncome: amounts.empOvertime,
+          bonusIncome: amounts.empBonus,
+          commissionIncome: amounts.empCommission,
+          otherIncome:
+            amounts.empOther === null && amounts.empMilitary === null
+              ? null
+              : currentOther + currentMilitary,
+          monthlyIncome: currentMonthlyTotal,
+          selfEmployed: employmentType === "SELF_EMPLOYED",
+          isPrimaryEmployment: true,
+        },
+      });
+
+      // 5. Additional current employment, when supplied
+      if (hasAdditionalEmployment && additionalType) {
+        await tx.borrowerEmployment.create({
+          data: {
+            borrowerId: borrower.id,
+            applicationId: application.id,
+            employerName: body.addEmpName.trim(),
+            employerPhone: body.addEmpPhone ?? null,
+            employmentType: additionalType,
+            employmentStatus: "CURRENT",
+            title: body.addEmpTitle ?? null,
+            startDate: additionalStartDate,
+            baseIncome: amounts.addEmpBase,
+            monthlyIncome: additionalBase,
+            selfEmployed: additionalType === "SELF_EMPLOYED",
+            isPrimaryEmployment: false,
+          },
+        });
+      }
+
+      // 6. Previous employment, excluded from current income
+      if (hasPreviousEmployment) {
+        await tx.borrowerEmployment.create({
+          data: {
+            borrowerId: borrower.id,
+            applicationId: application.id,
+            employerName: body.prevEmpName.trim(),
+            employmentType: body.prevEmpType,
+            employmentStatus: "FORMER",
+            title: body.prevEmpTitle ?? null,
+            startDate: previousStartDate,
+            endDate: previousEndDate,
+            baseIncome: amounts.prevEmpIncome,
+            monthlyIncome: amountOrZero(amounts.prevEmpIncome),
+            selfEmployed: body.prevEmpType === "SELF_EMPLOYED",
+            isPrimaryEmployment: false,
+          },
+        });
+      }
+
+      // 7. Normalized monthly income summary.
+      // Annual values remain null because the form collects monthly amounts.
+      await tx.borrowerIncome.create({
+        data: {
+          borrowerId: borrower.id,
+          applicationId: application.id,
+          w2IncomeAnnual: null,
+          w2IncomeMonthly: borrowerIncomeData.w2IncomeMonthly,
+          contractorIncomeAnnual: null,
+          contractorIncomeMonthly: borrowerIncomeData.contractorIncomeMonthly,
+          selfEmploymentIncomeAnnual: null,
+          selfEmploymentIncomeMonthly:
+            borrowerIncomeData.selfEmploymentIncomeMonthly,
+          otherIncomeAnnual: null,
+          otherIncomeMonthly: borrowerIncomeData.otherIncomeMonthly,
+          totalIncomeMonthly: borrowerIncomeData.totalIncomeMonthly,
+        },
+      });
+
+      // 8. Assets
+      await tx.borrowerAssets.create({
+        data: {
+          borrowerId: borrower.id,
+          applicationId: application.id,
+          checkingBalance: body.checkingBalance ? Number(body.checkingBalance) : null,
+          savingsBalance: body.savingsBalance ? Number(body.savingsBalance) : null,
+          cashOnHand: body.cashOnHand ? Number(body.cashOnHand) : null,
+          retirementBalance: body.retirementBalance ? Number(body.retirementBalance) : null,
+          investmentBalance: body.investmentBalance ? Number(body.investmentBalance) : null,
+          otherAssets: body.otherAssets ? Number(body.otherAssets) : null,
+          totalAssets: body.totalAssets ? Number(body.totalAssets) : null,
+        },
+      });
+
+      // 9. Liabilities
+      await tx.borrowerLiabilities.create({
+        data: {
+          borrowerId: borrower.id,
+          applicationId: application.id,
+          creditCardPayments: body.creditCardPayments ? Number(body.creditCardPayments) : null,
+          autoLoanPayments: body.autoLoanPayments ? Number(body.autoLoanPayments) : null,
+          studentLoanPayments: body.studentLoanPayments ? Number(body.studentLoanPayments) : null,
+          personalLoanPayments: body.personalLoanPayments ? Number(body.personalLoanPayments) : null,
+          collectionsPayments: body.collectionsPayments ? Number(body.collectionsPayments) : null,
+          otherDebtPayments: body.otherDebtPayments ? Number(body.otherDebtPayments) : null,
+          totalMonthlyDebt: body.totalMonthlyDebt ? Number(body.totalMonthlyDebt) : null,
+        },
+      });
+
+      // 10. Property
+      await tx.borrowerProperty.create({
+        data: {
+          borrowerId: borrower.id,
+          applicationId: application.id,
+          propertyAddress: body.propertyAddress ?? "",
+          propertyCity: body.propertyCity ?? "",
+          propertyState: body.propertyState ?? "",
+          propertyZip: body.propertyZip ?? "",
+          occupancyType: body.occupancy ?? null,
+          propertyType: body.propertyType ?? null,
+          purchasePrice: body.purchasePrice ? Number(body.purchasePrice) : null,
+          estimatedValue: body.propertyValue ? Number(body.propertyValue) : null,
+          loanAmount: body.loanAmount ? Number(body.loanAmount) : null,
+          downPayment: body.downPayment ? Number(body.downPayment) : null,
+          downPaymentSource: body.downPaymentSource ?? null,
+        },
+      });
+
+      // 11. Declarations
+      await tx.borrowerDeclarations.create({
+        data: {
+          borrowerId: borrower.id,
+          applicationId: application.id,
+          bankruptcy: body.decBankruptcy ?? null,
+          foreclosure: body.decForeclosure ?? null,
+          judgments: body.decJudgments ?? null,
+          delinquentFederalDebt: body.decFederalDebt ?? null,
+          alimonyChildSupport: body.decAlimonyChildSupport ?? null,
+          coMakerEndorser: body.decCoMakerEndorser ?? null,
+          ownershipInterest: body.decOwnershipInterest ?? null,
+          outstandingLiens: body.decOutstandingLiens ?? null,
+          citizenshipStatus: body.citizenship ?? null,
+          militaryService: body.militaryService ?? null,
+        },
+      });
+
+      // 12. Demographics
+      await tx.borrowerDemographics.create({
+        data: {
+          borrowerId: borrower.id,
+          applicationId: application.id,
+          ethnicity: body.ethnicity ?? null,
+          race: body.race ?? null,
+          sex: body.sex ?? null,
+          collectionMethod: body.demographicMethod ?? null,
+        },
+      });
+
+      // 13. Underwriting case
+      const uwCase = await tx.underwritingCase.create({
+        data: {
+          applicationId: application.id,
+          status: "PENDING",
+        },
+      });
+
+      return {
         applicationId: application.id,
-        firstName: body.firstName,
-        middleInitial: body.middleInitial ?? null,
-        lastName: body.lastName,
-        suffix: body.suffix ?? null,
-        dob: new Date(body.dob),
-        ssn: body.ssn,
-        phone: body.cellPhone ?? body.homePhone ?? null,
-        email: body.email,
-        address: body.mailingAddress ?? body.propertyAddress ?? "",
-        city: body.mailingCity ?? body.propertyCity ?? "",
-        state: body.mailingState ?? body.propertyState ?? "",
-        zip: body.mailingZip ?? body.propertyZip ?? "",
-        yearsAtAddress: body.yearsAtAddress ? Number(body.yearsAtAddress) : null,
-      },
-    });
-
-    // -----------------------------
-    // 4. BorrowerEmployment
-    // -----------------------------
-    await prisma.borrowerEmployment.create({
-      data: {
-        borrowerId: borrower.id,
-        applicationId: application.id,
-        employerName: body.empName ?? "",
-        jobTitle: body.empTitle ?? null,
-        employmentType: body.employmentType ?? null,
-        startDate: body.empStart ? new Date(body.empStart) : null,
-        yearsInProfession: body.empYears ? Number(body.empYears) : null,
-      },
-    });
-
-    // -----------------------------
-    // 5. BorrowerIncome
-    // -----------------------------
-    await prisma.borrowerIncome.create({
-      data: {
-        borrowerId: borrower.id,
-        applicationId: application.id,
-        w2IncomeAnnual: body.w2IncomeAnnual ? Number(body.w2IncomeAnnual) : null,
-        w2IncomeMonthly: body.w2IncomeMonthly ? Number(body.w2IncomeMonthly) : null,
-        contractorIncomeAnnual: body.contractorIncomeAnnual ? Number(body.contractorIncomeAnnual) : null,
-        contractorIncomeMonthly: body.contractorIncomeMonthly ? Number(body.contractorIncomeMonthly) : null,
-        selfEmploymentIncomeAnnual: body.selfEmploymentIncomeAnnual ? Number(body.selfEmploymentIncomeAnnual) : null,
-        selfEmploymentIncomeMonthly: body.selfEmploymentIncomeMonthly ? Number(body.selfEmploymentIncomeMonthly) : null,
-        otherIncomeAnnual: body.otherIncomeAnnual ? Number(body.otherIncomeAnnual) : null,
-        otherIncomeMonthly: body.otherIncomeMonthly ? Number(body.otherIncomeMonthly) : null,
-        totalIncomeMonthly: body.totalIncomeMonthly ? Number(body.totalIncomeMonthly) : null,
-      },
-    });
-
-    // -----------------------------
-    // 6. BorrowerAssets
-    // -----------------------------
-    await prisma.borrowerAssets.create({
-      data: {
-        borrowerId: borrower.id,
-        applicationId: application.id,
-        checkingBalance: body.checkingBalance ? Number(body.checkingBalance) : null,
-        savingsBalance: body.savingsBalance ? Number(body.savingsBalance) : null,
-        cashOnHand: body.cashOnHand ? Number(body.cashOnHand) : null,
-        retirementBalance: body.retirementBalance ? Number(body.retirementBalance) : null,
-        investmentBalance: body.investmentBalance ? Number(body.investmentBalance) : null,
-        otherAssets: body.otherAssets ? Number(body.otherAssets) : null,
-        totalAssets: body.totalAssets ? Number(body.totalAssets) : null,
-      },
-    });
-
-    // -----------------------------
-    // 7. BorrowerLiabilities
-    // -----------------------------
-    await prisma.borrowerLiabilities.create({
-      data: {
-        borrowerId: borrower.id,
-        applicationId: application.id,
-        creditCardPayments: body.creditCardPayments ? Number(body.creditCardPayments) : null,
-        autoLoanPayments: body.autoLoanPayments ? Number(body.autoLoanPayments) : null,
-        studentLoanPayments: body.studentLoanPayments ? Number(body.studentLoanPayments) : null,
-        personalLoanPayments: body.personalLoanPayments ? Number(body.personalLoanPayments) : null,
-        collectionsPayments: body.collectionsPayments ? Number(body.collectionsPayments) : null,
-        otherDebtPayments: body.otherDebtPayments ? Number(body.otherDebtPayments) : null,
-        totalMonthlyDebt: body.totalMonthlyDebt ? Number(body.totalMonthlyDebt) : null,
-      },
-    });
-
-    // -----------------------------
-    // 8. BorrowerProperty (THIS WAS THE ERROR)
-    // -----------------------------
-    await prisma.borrowerProperty.create({
-      data: {
-        borrowerId: borrower.id,
-        applicationId: application.id,
-
-        propertyAddress: body.propertyAddress ?? "",
-        propertyCity: body.propertyCity ?? "",
-        propertyState: body.propertyState ?? "",
-        propertyZip: body.propertyZip ?? "",
-
-        occupancyType: body.occupancy ?? null,
-        propertyType: body.propertyType ?? null,
-
-        purchasePrice: body.purchasePrice ? Number(body.purchasePrice) : null,
-        estimatedValue: body.propertyValue ? Number(body.propertyValue) : null,
-        loanAmount: body.loanAmount ? Number(body.loanAmount) : null,   // FIXED
-        downPayment: body.downPayment ? Number(body.downPayment) : null,
-        downPaymentSource: body.downPaymentSource ?? null,
-      },
-    });
-
-    // -----------------------------
-    // 9. BorrowerDeclarations
-    // -----------------------------
-    await prisma.borrowerDeclarations.create({
-      data: {
-        borrowerId: borrower.id,
-        applicationId: application.id,
-        bankruptcy: body.decBankruptcy ?? null,
-        foreclosure: body.decForeclosure ?? null,
-        judgments: body.decJudgments ?? null,
-        delinquentFederalDebt: body.decFederalDebt ?? null,
-        alimonyChildSupport: body.decAlimonyChildSupport ?? null,
-        coMakerEndorser: body.decCoMakerEndorser ?? null,
-        ownershipInterest: body.decOwnershipInterest ?? null,
-        outstandingLiens: body.decOutstandingLiens ?? null,
-        citizenshipStatus: body.citizenship ?? null,
-        militaryService: body.militaryService ?? null,
-      },
-    });
-
-    // -----------------------------
-    // 10. BorrowerDemographics
-    // -----------------------------
-    await prisma.borrowerDemographics.create({
-      data: {
-        borrowerId: borrower.id,
-        applicationId: application.id,
-        ethnicity: body.ethnicity ?? null,
-        race: body.race ?? null,
-        sex: body.sex ?? null,
-        collectionMethod: body.demographicMethod ?? null,
-      },
-    });
-
-    // -----------------------------
-    // 11. Underwriting Case
-    // -----------------------------
-    const uwCase = await prisma.underwritingCase.create({
-      data: {
-        applicationId: application.id,
-        status: "PENDING",
-      },
+        underwritingCaseId: uwCase.id,
+      };
     });
 
     return NextResponse.json(
       {
         success: true,
-        applicationId: application.id,
-        underwritingCaseId: uwCase.id,
+        applicationId: result.applicationId,
+        underwritingCaseId: result.underwritingCaseId,
       },
       { status: 200 }
     );
