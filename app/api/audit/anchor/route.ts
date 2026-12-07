@@ -1,6 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 import { keccak256, stringToBytes } from "viem";
-import { walletClient, CONTRACT_ADDRESS } from "@/lib/blockchain";
+import { CONTRACT_ADDRESS } from "@/lib/blockchain";
 
 function hashLeaf(data: any) {
   return keccak256(stringToBytes(JSON.stringify(data)));
@@ -45,6 +45,7 @@ export async function POST(
     const root = buildMerkleRoot(leaves);
 
     // 3. Anchor on-chain
+    const { walletClient } = await import("@/lib/blockchain-wallet");
     const tx = await walletClient.writeContract({
       address: CONTRACT_ADDRESS as `0x${string}`,
       abi: [
@@ -77,3 +78,4 @@ export async function POST(
     );
   }
 }
+
