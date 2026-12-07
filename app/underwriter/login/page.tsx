@@ -1,28 +1,49 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 
 export default function UnderwriterLoginPage() {
+  const router = useRouter();
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(e) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
+    setLoading(true);
 
-    const formData = new FormData(e.target);
+    const formData = new FormData(e.currentTarget);
+    const email = String(formData.get("email") ?? "");
+    const password = String(formData.get("password") ?? "");
 
-    const res = await fetch("/api/auth/underwriter/login", {
-      method: "POST",
-      body: formData,
-    });
+    try {
+      const res = await fetch("/api/auth/backend-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        cache: "no-store",
+        body: JSON.stringify({
+          email,
+          password,
+          expectedRole: "UNDERWRITER",
+        }),
+      });
 
-    if (res.redirected) {
-      window.location.href = res.url;
-      return;
+      const json = await res.json().catch(() => ({}));
+
+      if (!res.ok || json.success !== true || json.role !== "UNDERWRITER") {
+        setError(json.error || "Underwriter login failed.");
+        setLoading(false);
+        return;
+      }
+
+      router.replace("/underwriter-portal");
+      router.refresh();
+    } catch {
+      setError("Unable to contact the authentication service.");
+      setLoading(false);
     }
-
-    const json = await res.json();
-    setError(json.error || "Login failed");
   }
 
   return (
@@ -41,6 +62,7 @@ export default function UnderwriterLoginPage() {
               type="email"
               name="email"
               required
+              autoComplete="username"
               className="bg-slate-800 text-white px-3 py-2 rounded-md"
             />
           </div>
@@ -51,12 +73,17 @@ export default function UnderwriterLoginPage() {
               type="password"
               name="password"
               required
+              autoComplete="current-password"
               className="bg-slate-800 text-white px-3 py-2 rounded-md"
             />
           </div>
 
-          <button className="w-full px-6 py-3 bg-[#3CF46B] text-black font-semibold rounded-lg hover:bg-[#32d05f] transition">
-            Login
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full px-6 py-3 bg-[#3CF46B] text-black font-semibold rounded-lg hover:bg-[#32d05f] transition disabled:opacity-60"
+          >
+            {loading ? "Signing in..." : "Login"}
           </button>
         </form>
       </div>

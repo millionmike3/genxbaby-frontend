@@ -1,4 +1,5 @@
-﻿import { NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { getPrisma } from "@/lib/db/prisma";
 
 export const runtime = "nodejs";
 
@@ -126,6 +127,65 @@ export async function POST(req: Request) {
       );
     }
 
+    if (body.expectedRole !== undefined) {
+      if (
+        typeof body.expectedRole !== "string" ||
+        !VALID_ROLES.has(body.expectedRole)
+      ) {
+        return NextResponse.json(
+          { success: false, error: "Invalid expected role." },
+          { status: 400 }
+        );
+      }
+
+      if (data.role !== body.expectedRole) {
+        return NextResponse.json(
+          { success: false, error: "This account is not authorized for the requested portal." },
+          { status: 403 }
+        );
+      }
+    }
+
+    if (data.role === "BORROWER") {
+      const centralUser = data.user as Record<string, unknown> | null;
+      const centralUserId = Number(centralUser?.id);
+      const centralEmail = typeof centralUser?.email === "string"
+        ? centralUser.email.trim()
+        : "";
+
+      if (
+        !Number.isSafeInteger(centralUserId) ||
+        centralUserId <= 0 ||
+        centralUser?.role !== "BORROWER" ||
+        !centralEmail ||
+        centralEmail.toLowerCase() !== body.email.trim().toLowerCase()
+      ) {
+        return NextResponse.json(
+          { success: false, error: "Invalid borrower identity returned by authentication." },
+          { status: 502 }
+        );
+      }
+
+      const prisma = await getPrisma();
+      const user = await prisma.user.findUnique({
+        where: { id: centralUserId },
+        select: { id: true, email: true, role: true, status: true },
+      });
+
+      if (
+        !user ||
+        user.role !== "BORROWER" ||
+        user.status !== "ACTIVE" ||
+        user.email.trim().toLowerCase() !== centralEmail.toLowerCase()
+      ) {
+        return NextResponse.json(
+          { success: false, error: "Borrower account could not be verified." },
+          { status: 409 }
+        );
+      }
+
+
+    }
     const upstreamHeaders = upstream.headers as Headers & {
       getSetCookie?: () => string[];
     };

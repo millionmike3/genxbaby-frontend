@@ -15,7 +15,7 @@ export default function BorrowerLoginPage() {
     setLoading(true);
     setError("");
 
-    const res = await fetch("/api/borrower/login", {
+    const res = await fetch("/api/auth/backend-login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
