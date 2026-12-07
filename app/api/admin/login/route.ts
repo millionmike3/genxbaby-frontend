@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { SignJWT } from "jose";
-import { JWT_SECRET } from "@/lib/jwt";
 
 export async function POST(request: NextRequest) {
   try {
@@ -36,13 +35,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ⭐ FIXED: Unified JWT payload
+    // â­ FIXED: Unified JWT payload
     const payload = {
       userId: user.id,          // REQUIRED
       ownerId: user.ownerId,    // UUID or null
       role: "ADMIN",            // REQUIRED
       fullName: user.fullName ?? null,
     };
+
+    // Load JWT configuration only when a valid login reaches token creation.
+    const { JWT_SECRET } = await import("@/lib/jwt");
 
     // Create JWT
     const token = await new SignJWT(payload)
