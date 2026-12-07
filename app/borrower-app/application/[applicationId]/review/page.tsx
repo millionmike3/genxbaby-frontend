@@ -1,23 +1,26 @@
-import { getPrisma } from "@/lib/prisma";
+import type { ReactNode } from "react";
+import { requireBorrowerApplicationAccess } from "@/lib/dal/borrower-application-access";
 import Link from "next/link";
 
-export default async function ReviewPage({ params }: { params: { applicationId: string } }) {
-  const prisma = getPrisma();
-  const applicationId = params.applicationId;
+export default async function ReviewPage({ params }: { params: Promise<{ applicationId: string }> }) {
+  const { applicationId } = await params;
 
-  const application = await prisma.application.findUnique({
-    where: { id: applicationId },
+  const { prisma, borrowerId } =
+    await requireBorrowerApplicationAccess(applicationId);
+
+  const application = await prisma.application.findFirst({
+    where: {
+      id: applicationId,
+      borrowerId,
+    },
     select: {
-      borrowerId: true,
       status: true,
     },
   });
 
-  if (!application || !application.borrowerId) {
+  if (!application) {
     return <div className="text-red-400">Application not found.</div>;
   }
-
-  const borrowerId = application.borrowerId;
 
   // Load all 1003 sections
   const [
@@ -40,7 +43,7 @@ export default async function ReviewPage({ params }: { params: { applicationId: 
     prisma.borrowerDemographics.findUnique({ where: { id: `${applicationId}-${borrowerId}` } }),
   ]);
 
-  const section = (title: string, href: string, content: JSX.Element) => (
+  const section = (title: string, href: string, content: ReactNode) => (
     <div className="border border-slate-700 rounded-lg p-6 bg-slate-800 mb-6">
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-lg font-semibold text-slate-100">{title}</h2>
@@ -102,17 +105,37 @@ export default async function ReviewPage({ params }: { params: { applicationId: 
       {section(
         "Employment",
         `/borrower-app/application/${applicationId}/employment`,
-        employment ? (
+        employment?.employmentType === "RETIRED" ||
+        employment?.employmentType === "UNEMPLOYED" ? (
+          <div className="text-slate-300 space-y-1">
+            <p>Employment Type: {employment?.employmentType}</p>
+            {employment ? (
+              <>
+                <p>Previous Employer: {employment.employerName}</p>
+                <p>Previous Job Title: {employment.title ?? "Not provided"}</p>
+                <p>Previous Employment Status: {employment.employmentStatus}</p>
+              </>
+            ) : null}
+          </div>
+        ) : employment ? (
           <div className="text-slate-300 space-y-1">
             <p>Employer: {employment.employerName}</p>
-            <p>Job Title: {employment.jobTitle}</p>
-            <p>Employment Type: {employment.employmentType}</p>
-            <p>Start Date: {employment.startDate?.toLocaleDateString()}</p>
-            <p>Years in Profession: {employment.yearsInProfession}</p>
+            <p>Job Title: {employment.title ?? "Not provided"}</p>
+            <p>Employment Type: {employment?.employmentType ?? employment.employmentType}</p>
+            <p>Employment Status: {employment.employmentStatus}</p>
+            <p>Start Date: {employment.startDate?.toLocaleDateString() ?? "Not provided"}</p>
+            <p>
+              Years in Profession: {employment.yearsInIndustry?.toString() ?? "Not provided"}
+            </p>
           </div>
-        ) : <p className="text-slate-500">No data entered.</p>
+        ) : (
+          <p className="text-slate-500">
+            {employment?.employmentType
+              ? `Employment Type: ${employment?.employmentType}`
+              : "No data entered."}
+          </p>
+        )
       )}
-
       {/* INCOME */}
       {section(
         "Income",
@@ -194,12 +217,12 @@ export default async function ReviewPage({ params }: { params: { applicationId: 
         <Link
           href={`/borrower-app/application/${applicationId}/submit`}
           className="
-            bg-[#4EE38A] 
-            text-black 
-            font-semibold 
-            px-8 py-3 
-            rounded-md 
-            hover:bg-[#3bc978] 
+            bg-[#4EE38A]
+            text-black
+            font-semibold
+            px-8 py-3
+            rounded-md
+            hover:bg-[#3bc978]
             transition
           "
         >

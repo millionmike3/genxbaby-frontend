@@ -431,33 +431,123 @@ export async function POST(req: Request) {
         },
       });
 
-      // 8. Assets
+      // 8. Assets � normalize the nested 1003 form arrays.
+      const formRows = (value: unknown): Record<string, unknown>[] =>
+        Array.isArray(value)
+          ? value.filter(
+              (item): item is Record<string, unknown> =>
+                item !== null && typeof item === "object" && !Array.isArray(item)
+            )
+          : [];
+
+      const sumRowAmounts = (
+        rows: Record<string, unknown>[],
+        field: string
+      ): number | null => {
+        let found = false;
+        const total = rows.reduce((sum, row) => {
+          const amount = optionalAmount(row[field]);
+          if (amount === null) return sum;
+          found = true;
+          return sum + amount;
+        }, 0);
+        return found ? rounded(total) : null;
+      };
+
+      const accounts = formRows(body.accounts);
+      const otherAssetRows = formRows(body.otherAssets);
+      const liabilities = formRows(body.liabilities);
+
+      const accountTotal = (matches: (type: string) => boolean): number | null =>
+        sumRowAmounts(
+          accounts.filter((account) =>
+            matches(String(account.type ?? "").trim().toLowerCase())
+          ),
+          "value"
+        );
+
+      const checkingBalance = accountTotal((type) => type === "checking");
+      const savingsBalance = accountTotal((type) => type === "savings");
+      const retirementBalance = accountTotal(
+        (type) =>
+          type.includes("retirement") ||
+          type.includes("401") ||
+          type.includes("ira")
+      );
+      const investmentBalance = accountTotal(
+        (type) =>
+          type.includes("money market") ||
+          type === "cd" ||
+          type.includes("mutual fund") ||
+          type === "stocks" ||
+          type === "bonds"
+      );
+
+      const otherAccountBalance = accountTotal(
+        (type) =>
+          type.includes("trust") ||
+          type.includes("cash value life insurance")
+      );
+      const otherAssetAmount = sumRowAmounts(otherAssetRows, "value");
+
+      const cashOnHand = optionalAmount(body.cashOnHand);
+      const otherAssetsTotal =
+        otherAccountBalance === null && otherAssetAmount === null
+          ? null
+          : rounded((otherAccountBalance ?? 0) + (otherAssetAmount ?? 0));
+
+      const assetValues = [
+        checkingBalance,
+        savingsBalance,
+        cashOnHand,
+        retirementBalance,
+        investmentBalance,
+        otherAssetsTotal,
+      ];
+      const hasAssetValues = assetValues.some((value) => value !== null);
+      const totalAssets = hasAssetValues
+        ? rounded(assetValues.reduce((sum, value) => sum + (value ?? 0), 0))
+        : optionalAmount(body.totalAssets);
+
       await tx.borrowerAssets.create({
         data: {
           borrowerId: borrower.id,
           applicationId: application.id,
-          checkingBalance: body.checkingBalance ? Number(body.checkingBalance) : null,
-          savingsBalance: body.savingsBalance ? Number(body.savingsBalance) : null,
-          cashOnHand: body.cashOnHand ? Number(body.cashOnHand) : null,
-          retirementBalance: body.retirementBalance ? Number(body.retirementBalance) : null,
-          investmentBalance: body.investmentBalance ? Number(body.investmentBalance) : null,
-          otherAssets: body.otherAssets ? Number(body.otherAssets) : null,
-          totalAssets: body.totalAssets ? Number(body.totalAssets) : null,
+          checkingBalance,
+          savingsBalance,
+          cashOnHand,
+          retirementBalance,
+          investmentBalance,
+          otherAssets: otherAssetsTotal,
+          totalAssets,
         },
       });
 
-      // 9. Liabilities
+      // 9. Liabilities � retain the submitted detail in full1003Json.
+      const creditCardPayments = sumRowAmounts(
+        liabilities.filter(
+          (item) =>
+            String(item.type ?? "").trim().toLowerCase() === "revolving"
+        ),
+        "payment"
+      );
+
+
+      const totalMonthlyDebt = sumRowAmounts(liabilities, "payment");
+
       await tx.borrowerLiabilities.create({
         data: {
           borrowerId: borrower.id,
           applicationId: application.id,
-          creditCardPayments: body.creditCardPayments ? Number(body.creditCardPayments) : null,
-          autoLoanPayments: body.autoLoanPayments ? Number(body.autoLoanPayments) : null,
-          studentLoanPayments: body.studentLoanPayments ? Number(body.studentLoanPayments) : null,
-          personalLoanPayments: body.personalLoanPayments ? Number(body.personalLoanPayments) : null,
-          collectionsPayments: body.collectionsPayments ? Number(body.collectionsPayments) : null,
-          otherDebtPayments: body.otherDebtPayments ? Number(body.otherDebtPayments) : null,
-          totalMonthlyDebt: body.totalMonthlyDebt ? Number(body.totalMonthlyDebt) : null,
+          creditCardPayments:
+            creditCardPayments ?? optionalAmount(body.creditCardPayments),
+          autoLoanPayments: optionalAmount(body.autoLoanPayments),
+          studentLoanPayments: optionalAmount(body.studentLoanPayments),
+          personalLoanPayments: optionalAmount(body.personalLoanPayments),
+          collectionsPayments: optionalAmount(body.collectionsPayments),
+          otherDebtPayments: optionalAmount(body.otherDebtPayments),
+          totalMonthlyDebt:
+            totalMonthlyDebt ?? optionalAmount(body.totalMonthlyDebt),
         },
       });
 
@@ -510,25 +600,18 @@ export async function POST(req: Request) {
         },
       });
 
-      // 13. Underwriting case
-      const uwCase = await tx.underwritingCase.create({
-        data: {
-          applicationId: application.id,
-          status: "PENDING",
-        },
-      });
-
+      // UnderwritingCase is created on the underwriter's first open or note.
       return {
+        borrowerId: borrower.id,
         applicationId: application.id,
-        underwritingCaseId: uwCase.id,
       };
     });
 
     return NextResponse.json(
       {
         success: true,
+        borrowerId: result.borrowerId,
         applicationId: result.applicationId,
-        underwritingCaseId: result.underwritingCaseId,
       },
       { status: 200 }
     );

@@ -1,23 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getPrisma } from "@/lib/prisma";
+import { requireBorrowerApplicationAccess } from "@/lib/dal/borrower-application-access";
 
 export async function saveIncome(applicationId: string, formData: FormData) {
-  const prisma = getPrisma();
+  const { prisma, borrowerId } = await requireBorrowerApplicationAccess(applicationId);
 
-  const application = await prisma.application.findUnique({
-    where: { id: applicationId },
-    select: { borrowerId: true },
-  });
-
-  if (!application || !application.borrowerId) {
-    throw new Error("Application or borrower not found");
-  }
-
-  const borrowerId = application.borrowerId;
-
-  const w2Annual = Number(formData.get("w2IncomeAnnual") || 0);
+const w2Annual = Number(formData.get("w2IncomeAnnual") || 0);
   const contractorAnnual = Number(formData.get("contractorIncomeAnnual") || 0);
   const selfAnnual = Number(formData.get("selfEmploymentIncomeAnnual") || 0);
   const otherAnnual = Number(formData.get("otherIncomeAnnual") || 0);

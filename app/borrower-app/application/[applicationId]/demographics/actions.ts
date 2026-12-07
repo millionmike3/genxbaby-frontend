@@ -1,23 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getPrisma } from "@/lib/prisma";
+import { requireBorrowerApplicationAccess } from "@/lib/dal/borrower-application-access";
 
 export async function saveDemographics(applicationId: string, formData: FormData) {
-  const prisma = getPrisma();
+  const { prisma, borrowerId } = await requireBorrowerApplicationAccess(applicationId);
 
-  const application = await prisma.application.findUnique({
-    where: { id: applicationId },
-    select: { borrowerId: true },
-  });
-
-  if (!application || !application.borrowerId) {
-    throw new Error("Application or borrower not found");
-  }
-
-  const borrowerId = application.borrowerId;
-
-  const data = {
+const data = {
     ethnicity: formData.get("ethnicity")?.toString() || null,
     race: formData.get("race")?.toString() || null,
     sex: formData.get("sex")?.toString() || null,

@@ -1,49 +1,145 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getPrisma } from "@/lib/prisma";
+import { requireBorrowerApplicationAccess } from "@/lib/dal/borrower-application-access";
 
-export async function saveEmployment(applicationId: string, formData: FormData) {
-  const prisma = getPrisma();
+function getFormString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value.trim() : "";
+}
 
-  const application = await prisma.application.findUnique({
-    where: { id: applicationId },
-    select: { borrowerId: true },
-  });
+const employmentTypeMap = {
+  W2: "W2",
+  "1099": "CONTRACTOR",
+  CONTRACTOR: "CONTRACTOR",
+  self_employed: "SELF_EMPLOYED",
+  SELF_EMPLOYED: "SELF_EMPLOYED",
+  gig_worker: "GIG_WORKER",
+  GIG_WORKER: "GIG_WORKER",
+  military: "MILITARY",
+  MILITARY: "MILITARY",
+  retired: "RETIRED",
+  RETIRED: "RETIRED",
+  unemployed: "UNEMPLOYED",
+  UNEMPLOYED: "UNEMPLOYED",
+} as const;
 
-  if (!application || !application.borrowerId) {
-    throw new Error("Application or borrower not found");
+export async function saveEmployment(
+  applicationId: string,
+  formData: FormData
+) {
+  const { prisma, borrowerId } =
+    await requireBorrowerApplicationAccess(applicationId);
+
+  const rawEmploymentType = getFormString(formData, "employmentType");
+
+  if (
+    !Object.prototype.hasOwnProperty.call(
+      employmentTypeMap,
+      rawEmploymentType
+    )
+  ) {
+    throw new Error("Please select a valid employment type.");
   }
 
-  const borrowerId = application.borrowerId;
+  const employmentType =
+    employmentTypeMap[
+      rawEmploymentType as keyof typeof employmentTypeMap
+    ];
 
-  const data = {
-    employerName: formData.get("employerName")?.toString().trim() || "",
-    jobTitle: formData.get("jobTitle")?.toString().trim() || null,
-    employmentType: formData.get("employmentType")?.toString().trim() || null,
-    startDate: formData.get("startDate")
-      ? new Date(formData.get("startDate")!.toString())
-      : null,
-    yearsInProfession: Number(formData.get("yearsInProfession") || 0),
-  };
+  const isCurrentEmployment =
+    employmentType !== "RETIRED" &&
+    employmentType !== "UNEMPLOYED";
 
-  await prisma.borrowerEmployment.upsert({
-    where: {
-      id: `${applicationId}-${borrowerId}`,
-    },
-    update: data,
-    create: {
-      id: `${applicationId}-${borrowerId}`,
-      applicationId,
-      borrowerId,
-      ...data,
-    },
-  });
+  const startDateValue = getFormString(formData, "startDate");
+  let startDate: Date | null = null;
 
-  await prisma.application.update({
+  if (startDateValue) {
+    startDate = new Date(`${startDateValue}T00:00:00.000Z`);
+
+    if (Number.isNaN(startDate.getTime())) {
+      throw new Error("Please enter a valid employment start date.");
+    }
+  }
+
+  const yearsValue = getFormString(formData, "yearsInProfession");
+  let yearsInIndustry: number | null = null;
+
+  if (yearsValue !== "") {
+    yearsInIndustry = Number(yearsValue);
+
+    if (
+      !Number.isFinite(yearsInIndustry) ||
+      yearsInIndustry < 0 ||
+      yearsInIndustry > 999.99
+    ) {
+      throw new Error("Please enter valid years in profession.");
+    }
+  }
+
+  const applicationUpdate = prisma.application.update({
     where: { id: applicationId },
-    data: { status: "in_progress" },
+    data: {
+      status: "in_progress",
+    },
   });
 
-  revalidatePath(`/borrower-app/application/${applicationId}/employment`);
+  if (!isCurrentEmployment) {
+    const employmentHistoryUpdate =
+      prisma.borrowerEmployment.updateMany({
+        where: {
+          applicationId,
+          borrowerId,
+          employmentStatus: "CURRENT",
+        },
+        data: {
+          employmentStatus: "FORMER",
+        },
+      });
+
+    await prisma.$transaction([
+      employmentHistoryUpdate,
+      applicationUpdate,
+    ]);
+  } else {
+    const employerName = getFormString(formData, "employerName");
+
+    if (!employerName) {
+      throw new Error("Please enter your employer name.");
+    }
+
+    const employmentData = {
+      employerName,
+      title: getFormString(formData, "jobTitle") || null,
+      employmentType,
+      employmentStatus: "CURRENT" as const,
+      startDate,
+      yearsInIndustry,
+    };
+
+    const employmentSave = prisma.borrowerEmployment.upsert({
+      where: {
+        id: `${applicationId}-${borrowerId}`,
+      },
+      update: employmentData,
+      create: {
+        id: `${applicationId}-${borrowerId}`,
+        applicationId,
+        borrowerId,
+        ...employmentData,
+      },
+    });
+
+    await prisma.$transaction([
+      employmentSave,
+      applicationUpdate,
+    ]);
+  }
+
+  revalidatePath(
+    `/borrower-app/application/${applicationId}/employment`
+  );
+  revalidatePath(
+    `/borrower-app/application/${applicationId}/review`
+  );
 }

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { Suspense } from "react";
 import { useRouter } from "next/navigation";
@@ -67,13 +67,13 @@ function ReviewForm() {
         return;
       }
 
-      if (!json.applicationId || !json.underwritingCaseId) {
-        throw new Error("Submission succeeded but the application identifiers were not returned.");
+      if (!json.applicationId) {
+        throw new Error("Submission succeeded but the application ID was not returned.");
       }
 
       localStorage.removeItem("1003");
       router.push(
-        `/borrower-app/application/${encodeURIComponent(json.applicationId)}/success?applicationId=${encodeURIComponent(json.applicationId)}&uwId=${encodeURIComponent(json.underwritingCaseId)}`
+        `/borrower-app/application/${encodeURIComponent(json.applicationId)}/success?applicationId=${encodeURIComponent(json.applicationId)}`
       );
     } catch (err) {
       console.error(err);
