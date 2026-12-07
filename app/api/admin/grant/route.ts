@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { walletClient } from "@/lib/viem";
 import { CHECK_REGISTRY_ABI } from "@/lib/contract";
 
 export async function POST(request: NextRequest) {
@@ -13,9 +12,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ---------------------------------------------
-    // 1. On-chain grant using shared walletClient
-    // ---------------------------------------------
+    // Load wallet configuration only when the endpoint is invoked.
+    const { walletClient } = await import("@/lib/viem");
+
     const txHash = await walletClient.writeContract({
       address: process.env.CHECK_REGISTRY_ADDRESS as `0x${string}`,
       abi: CHECK_REGISTRY_ABI,
@@ -23,10 +22,11 @@ export async function POST(request: NextRequest) {
       args: [targetWallet],
     });
 
-    // ---------------------------------------------
-    // 2. Proxy DB update to backend
-    // ---------------------------------------------
     const backendUrl = process.env.BACKEND_URL;
+
+    if (!backendUrl) {
+      throw new Error("BACKEND_URL is missing");
+    }
 
     const backendResponse = await fetch(`${backendUrl}/api/admin/grant`, {
       method: "POST",
@@ -41,7 +41,6 @@ export async function POST(request: NextRequest) {
       }),
     });
 
-    // FIXED: correct variable name
     const backendData = await backendResponse.json();
 
     return NextResponse.json(
