@@ -3,17 +3,16 @@ import { prisma } from "@/lib/prisma";
 
 export async function GET(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ applicationId: string }> }
 ) {
   try {
-    const { id } = params;
+    const { applicationId } = await params;
 
-    // Fetch full application with borrower + underwriting case
     const app = await prisma.application.findUnique({
-      where: { id },
+      where: { id: applicationId },
       include: {
         borrower: true,
-        underwritingCase: true,
+        underwriting: true,
       },
     });
 
@@ -26,7 +25,7 @@ export async function GET(
 
     return NextResponse.json({
       success: true,
-      data: app,
+      application: app,
     });
   } catch (err) {
     console.error("Application API Error:", err);

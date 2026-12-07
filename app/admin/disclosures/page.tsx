@@ -8,8 +8,15 @@ async function getSubmittedApplications() {
     where: { status: "submitted" },
     orderBy: { createdAt: "desc" },
     take: 50,
-    include: {
-      borrower: true, // required for borrower.fullName
+    select: {
+      id: true,
+      status: true,
+      createdAt: true,
+      borrower: {
+        select: {
+          fullName: true,
+        },
+      },
     },
   });
 }

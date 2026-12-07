@@ -48,6 +48,7 @@
 
   "exclude": [
     "node_modules",
+    "backups",
     "app/api/admin_tmp",
     "app/api/admin_archive"
   ]

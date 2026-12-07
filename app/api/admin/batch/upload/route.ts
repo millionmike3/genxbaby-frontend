@@ -1,3 +1,4 @@
+import { requireAdminApiAccess } from "@/lib/admin-api-auth";
 
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
@@ -7,6 +8,9 @@ function sha256(data: string) {
 }
 
 export async function POST(request: NextRequest) {
+  const authError = await requireAdminApiAccess();
+  if (authError) return authError;
+
   try {
     // Load server‑only modules at runtime
     const { prisma } = await import("@/lib/prisma");

@@ -1,22 +1,46 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import {
+requireApplicationDocumentAccess,
+applicationAccessErrorResponse,
+} from "@/lib/dal/application-document-access";
+import { getPrivateDocumentSignedUrl } from "@/lib/storage/private-documents";
+
+type RouteContext = {
+params: Promise<{ documentId: string }>;
+};
+
+export const dynamic = "force-dynamic";
 
 export async function GET(
-  req: Request,
-  { params }: { params: { applicationId: string } }
+_req: Request,
+{ params }: RouteContext
 ) {
-  try {
-    const docs = await prisma.borrowerDocument.findMany({
-      where: { applicationId: params.applicationId },
-      orderBy: { createdAt: "desc" },
-    });
+try {
+// The existing client URL uses this dynamic segment for applicationId.
+const { documentId: applicationId } = await params;
 
-    return NextResponse.json({ success: true, data: docs });
-  } catch (err) {
-    console.error("Document List Error:", err);
-    return NextResponse.json(
-      { success: false, error: "Internal Server Error" },
-      { status: 500 }
-    );
-  }
+const { prisma } =
+await requireApplicationDocumentAccess(applicationId);
+
+const documents = await prisma.borrowerDocument.findMany({
+where: { applicationId },
+orderBy: { uploadedAt: "desc" },
+});
+
+const data = await Promise.all(
+documents.map(async (document) => ({
+...document,
+fileUrl: await getPrivateDocumentSignedUrl(document.fileUrl),
+}))
+);
+
+return NextResponse.json({ success: true, data });
+} catch (error) {
+const result = applicationAccessErrorResponse(error);
+
+return NextResponse.json(
+{ success: false, error: result.error },
+{ status: result.status }
+);
+}
 }

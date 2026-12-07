@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
 type ConditionItem = {
@@ -8,77 +8,92 @@ type ConditionItem = {
   label: string;
   reason: string;
   satisfied: boolean;
-  waived: boolean;
   type: string;
   fileUrl?: string;
 };
 
 export default function LOConditionsManagementPage() {
-  const { applicationId } = useParams();
+  const params = useParams<{ applicationId: string }>();
+  const applicationId = params.applicationId;
 
   const [conditions, setConditions] = useState<ConditionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
+  const [error, setError] = useState("");
 
-  async function load() {
-    const res = await fetch(`/api/application/${applicationId}/checklist`);
-    const data = await res.json();
-
-    if (data.success) {
-      setConditions(
-        data.documents.filter((d: any) => d.type === "CONDITION")
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `/api/application/${encodeURIComponent(applicationId)}/checklist`,
+        { cache: "no-store" }
       );
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Unable to load conditions.");
+      }
+
+      setConditions(
+        (data.documents || []).filter(
+          (item: ConditionItem) => item.type === "CONDITION"
+        )
+      );
+      setError("");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to load conditions."
+      );
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
-  }
-
-  useEffect(() => {
-    load();
-
-    const evtSource = new EventSource(
-      `/api/underwriting/${applicationId}/events`
-    );
-
-    evtSource.onmessage = () => load();
-
-    return () => evtSource.close();
   }, [applicationId]);
 
-  async function updateCondition(id: string, action: string) {
-    setUpdating(true);
+  useEffect(() => {
+    void load();
 
-    await fetch(`/api/lo/conditions/update`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        applicationId,
-        conditionId: id,
-        action,
-      }),
-    });
-
-    await load();
-    setUpdating(false);
-  }
-
-  async function requestDocument(id: string) {
-    const message = prompt(
-      "Enter a message to the borrower requesting additional documentation:"
+    const evtSource = new EventSource(
+      `/api/underwriting/${encodeURIComponent(applicationId)}/events`
     );
 
-    if (!message) return;
+    evtSource.onmessage = () => {
+      void load();
+    };
 
-    await fetch(`/api/messages/${applicationId}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        senderRole: "LOAN_OFFICER",
-        message: `Condition Update: ${message}`,
-      }),
-    });
+    return () => evtSource.close();
+  }, [applicationId, load]);
 
-    alert("Message sent to borrower.");
+  async function updateCondition(
+    id: string,
+    action: "SATISFY" | "REOPEN"
+  ) {
+    setUpdating(true);
+    setError("");
+
+    try {
+      const res = await fetch("/api/lo/conditions/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          applicationId,
+          conditionId: id,
+          action,
+        }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Unable to update condition.");
+      }
+
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to update condition."
+      );
+    } finally {
+      setUpdating(false);
+    }
   }
 
   if (loading) {
@@ -94,27 +109,41 @@ export default function LOConditionsManagementPage() {
       <div className="max-w-4xl mx-auto space-y-10">
         <h1 className="text-3xl font-bold">Conditions Management</h1>
         <p className="text-slate-400">
-          Review, update, and manage borrower conditions.
+          Review conditions and record satisfaction or reopening.
         </p>
 
+        {error && (
+          <div
+            role="alert"
+            className="rounded border border-red-700 bg-red-950/40 p-3 text-sm text-red-300"
+          >
+            {error}
+          </div>
+        )}
+
         {conditions.length === 0 ? (
-          <p className="text-slate-400 text-sm">No conditions for this loan.</p>
+          <p className="text-slate-400 text-sm">
+            No conditions for this loan.
+          </p>
         ) : (
           <div className="space-y-4">
-            {conditions.map((c) => (
+            {conditions.map((condition) => (
               <div
-                key={c.id}
+                key={condition.id}
                 className="border border-slate-800 rounded p-4 flex flex-col gap-3"
               >
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-4">
                   <div>
-                    <p className="font-semibold">{c.label}</p>
-                    <p className="text-xs text-slate-400">{c.reason}</p>
+                    <p className="font-semibold">{condition.label}</p>
+                    <p className="text-xs text-slate-400">
+                      {condition.reason}
+                    </p>
 
-                    {c.fileUrl && (
+                    {condition.fileUrl && (
                       <a
-                        href={c.fileUrl}
+                        href={condition.fileUrl}
                         target="_blank"
+                        rel="noopener noreferrer"
                         className="text-blue-400 underline text-sm mt-1 inline-block"
                       >
                         View Borrower Upload
@@ -123,13 +152,9 @@ export default function LOConditionsManagementPage() {
                   </div>
 
                   <div className="text-right">
-                    {c.satisfied ? (
+                    {condition.satisfied ? (
                       <span className="text-green-400 text-sm font-semibold">
                         Satisfied
-                      </span>
-                    ) : c.waived ? (
-                      <span className="text-yellow-400 text-sm font-semibold">
-                        Waived
                       </span>
                     ) : (
                       <span className="text-red-400 text-sm font-semibold">
@@ -140,39 +165,25 @@ export default function LOConditionsManagementPage() {
                 </div>
 
                 <div className="flex gap-3">
-                  {!c.satisfied && !c.waived && (
-                    <>
-                      <button
-                        disabled={updating}
-                        onClick={() => updateCondition(c.id, "SATISFY")}
-                        className="px-3 py-2 bg-green-600 rounded text-sm font-semibold"
-                      >
-                        Mark Satisfied
-                      </button>
-
-                      <button
-                        disabled={updating}
-                        onClick={() => updateCondition(c.id, "WAIVE")}
-                        className="px-3 py-2 bg-yellow-600 rounded text-sm font-semibold"
-                      >
-                        Waive Condition
-                      </button>
-
-                      <button
-                        disabled={updating}
-                        onClick={() => requestDocument(c.id)}
-                        className="px-3 py-2 bg-blue-600 rounded text-sm font-semibold"
-                      >
-                        Request Document
-                      </button>
-                    </>
-                  )}
-
-                  {(c.satisfied || c.waived) && (
+                  {!condition.satisfied && (
                     <button
                       disabled={updating}
-                      onClick={() => updateCondition(c.id, "REOPEN")}
-                      className="px-3 py-2 bg-slate-700 rounded text-sm font-semibold"
+                      onClick={() =>
+                        void updateCondition(condition.id, "SATISFY")
+                      }
+                      className="px-3 py-2 bg-green-600 rounded text-sm font-semibold disabled:opacity-50"
+                    >
+                      Mark Satisfied
+                    </button>
+                  )}
+
+                  {condition.satisfied && (
+                    <button
+                      disabled={updating}
+                      onClick={() =>
+                        void updateCondition(condition.id, "REOPEN")
+                      }
+                      className="px-3 py-2 bg-slate-700 rounded text-sm font-semibold disabled:opacity-50"
                     >
                       Reopen Condition
                     </button>

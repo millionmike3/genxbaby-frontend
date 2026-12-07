@@ -1,39 +1,63 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { generateChecklistForApplication } from "@/lib/checklistEngine";
+import {
+  requireApplicationDocumentAccess,
+  applicationAccessErrorResponse,
+} from "@/lib/dal/application-document-access";
 
 export const dynamic = "force-dynamic";
 
-/**
- * GET — Fetch existing checklist items for an application
- */
+type RouteContext = {
+  params: Promise<{ applicationId: string }>;
+};
+
 export async function GET(
   _req: Request,
-  { params }: { params: { applicationId: string } }
+  { params }: RouteContext
 ) {
-  const docs = await prisma.documentRequirement.findMany({
-    where: { applicationId: params.applicationId },
-    orderBy: { required: "desc" },
-  });
+  try {
+    const { applicationId } = await params;
+    const { prisma } = await requireApplicationDocumentAccess(applicationId);
 
-  return NextResponse.json({ success: true, documents: docs });
-}
+    const documents = await prisma.documentRequirement.findMany({
+      where: { applicationId },
+      orderBy: { required: "desc" },
+    });
 
-/**
- * POST — Generate a new dynamic checklist for an application
- */
-export async function POST(
-  _req: Request,
-  { params }: { params: { applicationId: string } }
-) {
-  const created = await generateChecklistForApplication(params.applicationId);
-
-  if (!created) {
+    return NextResponse.json({ success: true, documents });
+  } catch (error) {
+    const result = applicationAccessErrorResponse(error);
     return NextResponse.json(
-      { success: false, error: "Application not found" },
-      { status: 404 }
+      { success: false, error: result.error },
+      { status: result.status }
     );
   }
+}
 
-  return NextResponse.json({ success: true, documents: created });
+export async function POST(
+  _req: Request,
+  { params }: RouteContext
+) {
+  try {
+    const { applicationId } = await params;
+
+    await requireApplicationDocumentAccess(applicationId);
+
+    const created = await generateChecklistForApplication(applicationId);
+
+    if (!created) {
+      return NextResponse.json(
+        { success: false, error: "Application not found" },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json({ success: true, documents: created });
+  } catch (error) {
+    const result = applicationAccessErrorResponse(error);
+    return NextResponse.json(
+      { success: false, error: result.error },
+      { status: result.status }
+    );
+  }
 }

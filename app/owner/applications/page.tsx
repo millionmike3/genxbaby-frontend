@@ -6,7 +6,18 @@ export default async function ApplicationsListPage() {
 
   const applications = await prisma.application.findMany({
     orderBy: { updatedAt: "desc" },
-    include: { borrower: true },
+    select: {
+      id: true,
+      propertyAddress: true,
+      status: true,
+      updatedAt: true,
+      borrower: {
+        select: {
+          firstName: true,
+          lastName: true,
+        },
+      },
+    },
   });
 
   return (

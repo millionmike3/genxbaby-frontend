@@ -1,3 +1,4 @@
+import { requireAdminApiAccess } from "@/lib/admin-api-auth";
 export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
@@ -5,6 +6,9 @@ import { getPrisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/logAudit";
 
 export async function POST(request: NextRequest) {
+  const authError = await requireAdminApiAccess();
+  if (authError) return authError;
+
   try {
     // ---------------------------------------------
     // 1. Parse request body

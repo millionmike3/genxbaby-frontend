@@ -1,70 +1,192 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { DocumentDAL } from "@/lib/dal/document";
-import { recomputeAll } from "@/lib/milestoneEngine";
-import { saveFileToStorage } from "@/lib/storage"; // implement however you want
+import { randomUUID } from "node:crypto";
+import { getSupabaseServer } from "@/lib/supabase/server";
+import {
+  requireApplicationDocumentAccess,
+  applicationAccessErrorResponse,
+} from "@/lib/dal/application-document-access";
 
 export const dynamic = "force-dynamic";
 
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+const ALLOWED_TYPES: Record<string, string> = {
+  "application/pdf": "pdf",
+  "image/jpeg": "jpg",
+  "image/png": "png",
+};
+
 export async function POST(req: NextRequest) {
-  // Support BOTH JSON uploads (DAL) and FormData uploads (checklist auto-satisfy)
-  const contentType = req.headers.get("content-type") || "";
+  let uploadedPath: string | null = null;
 
-  // -----------------------------
-  // CASE 1: Borrower uploads file (FormData)
-  // -----------------------------
-  if (contentType.includes("multipart/form-data")) {
-    const form = await req.formData();
+  try {
+    const contentType = req.headers.get("content-type") ?? "";
 
-    const file = form.get("file") as File;
-    const docId = form.get("docId") as string;
-    const applicationId = form.get("applicationId") as string;
-
-    if (!file || !docId || !applicationId) {
+    if (!contentType.toLowerCase().includes("multipart/form-data")) {
       return NextResponse.json(
-        { success: false, error: "Missing fields" },
+        { success: false, error: "Expected a multipart file upload" },
+        { status: 415 }
+      );
+    }
+
+    const form = await req.formData();
+    const file = form.get("file");
+    const docId = form.get("docId");
+    const applicationId = form.get("applicationId");
+
+    if (
+      !(file instanceof File) ||
+      typeof docId !== "string" ||
+      !docId.trim() ||
+      typeof applicationId !== "string" ||
+      !applicationId.trim()
+    ) {
+      return NextResponse.json(
+        { success: false, error: "File, document ID, and application ID are required" },
         { status: 400 }
       );
     }
 
-    // Save file to storage (S3, local, etc.)
-    const fileUrl = await saveFileToStorage(
-      file,
-      `docs/${applicationId}/${docId}`
-    );
+    if (file.size <= 0 || file.size > MAX_FILE_SIZE) {
+      return NextResponse.json(
+        { success: false, error: "File must be between 1 byte and 10 MB" },
+        { status: 413 }
+      );
+    }
 
-    // Mark checklist item satisfied
-    const updatedDoc = await prisma.documentRequirement.update({
-      where: { id: docId },
-      data: {
+    const extension = ALLOWED_TYPES[file.type];
+
+    if (!extension) {
+      return NextResponse.json(
+        { success: false, error: "Only PDF, JPEG, and PNG files are accepted" },
+        { status: 415 }
+      );
+    }
+
+    const { prisma, session, application } =
+      await requireApplicationDocumentAccess(applicationId, {
+        borrowerOnly: true,
+      });
+
+    if (!session.borrowerId) {
+      return NextResponse.json(
+        { success: false, error: "Borrower identity unavailable" },
+        { status: 403 }
+      );
+    }
+
+    const requirement = await prisma.documentRequirement.findFirst({
+      where: {
+        id: docId,
+        applicationId: application.id,
+      },
+      select: {
+        id: true,
+        type: true,
         satisfied: true,
-        fileUrl,
       },
     });
 
-    // Recompute pipeline + milestone + SSE
-    await recomputeAll(applicationId);
+    if (!requirement) {
+      return NextResponse.json(
+        { success: false, error: "Document requirement not found" },
+        { status: 404 }
+      );
+    }
+
+    if (requirement.satisfied) {
+      return NextResponse.json(
+        { success: false, error: "This requirement is already satisfied" },
+        { status: 409 }
+      );
+    }
+
+    const bucket = process.env.SUPABASE_BUCKET;
+
+    if (!bucket) {
+      throw new Error("SUPABASE_BUCKET is not configured");
+    }
+
+    const safeName = file.name
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .slice(-100);
+
+    const objectPath =
+      `borrower-documents/${application.id}/${session.borrowerId}/` +
+      `${randomUUID()}-${safeName || `document.${extension}`}`;
+
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const supabase = getSupabaseServer();
+
+    const { error: storageError } = await supabase.storage
+      .from(bucket)
+      .upload(objectPath, bytes, {
+        contentType: file.type,
+        upsert: false,
+      });
+
+    if (storageError) {
+      console.error("Private document upload failed:", storageError.message);
+      return NextResponse.json(
+        { success: false, error: "Document storage failed" },
+        { status: 502 }
+      );
+    }
+
+    uploadedPath = objectPath;
+
+    const document = await prisma.$transaction(async (tx) => {
+      const created = await tx.borrowerDocument.create({
+        data: {
+          borrowerId: session.borrowerId!,
+          applicationId: application.id,
+          type: requirement.type,
+          fileUrl: objectPath,
+          status: "uploaded",
+        },
+      });
+
+      await tx.documentRequirement.update({
+        where: { id: requirement.id },
+        data: { satisfied: true },
+      });
+
+      return created;
+    });
 
     return NextResponse.json({
       success: true,
-      document: updatedDoc,
+      document: {
+        id: document.id,
+        type: document.type,
+        status: document.status,
+        uploadedAt: document.uploadedAt,
+      },
     });
+  } catch (error) {
+    if (uploadedPath) {
+      try {
+        const bucket = process.env.SUPABASE_BUCKET;
+        if (bucket) {
+          const supabase = getSupabaseServer();
+          const { error: cleanupError } = await supabase.storage
+            .from(bucket)
+            .remove([uploadedPath]);
+
+          if (cleanupError) {
+            console.error("Document storage cleanup failed:", cleanupError.message);
+          }
+        }
+      } catch (cleanupError) {
+        console.error("Document storage cleanup error:", cleanupError);
+      }
+    }
+
+    const result = applicationAccessErrorResponse(error);
+
+    return NextResponse.json(
+      { success: false, error: result.error },
+      { status: result.status }
+    );
   }
-
-  // -----------------------------
-  // CASE 2: JSON-based document creation (DAL)
-  // -----------------------------
-  const body = await req.json();
-
-  const doc = await DocumentDAL.create({
-    applicationId: body.applicationId,
-    borrowerId: body.borrowerId,
-    investorId: body.investorId,
-    name: body.name,
-    type: body.type,
-    url: body.url,
-    metadata: body.metadata,
-  });
-
-  return NextResponse.json({ success: true, data: doc });
 }

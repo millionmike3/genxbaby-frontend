@@ -110,7 +110,7 @@ export default async function CRMDashboard() {
                 className="bg-neutral-800 p-4 rounded-lg border border-neutral-700"
               >
                 <p className="text-slate-100">
-                  <strong>{l.fullName}</strong>
+                  <strong>{l.name}</strong>
                 </p>
                 <p className="text-slate-400 text-xs">{l.email}</p>
                 <p className="text-slate-300 text-sm">
@@ -203,7 +203,7 @@ export default async function CRMDashboard() {
         </Link>
 
         <Link
-          href="/underwriter/dashboard"
+          href="/underwriter-portal"
           className="px-4 py-2 bg-neutral-700 rounded-md text-sm hover:bg-neutral-600 transition"
         >
           Underwriter Dashboard

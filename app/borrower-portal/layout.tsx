@@ -33,7 +33,6 @@ export default async function BorrowerPortalLayout({
     { name: "Overview", href: "/borrower-portal" },
     { name: "Loan Status", href: "/borrower-portal/status" },
     { name: "Documents", href: "/borrower-portal/documents" },
-    { name: "Disbursement", href: "/borrower-portal/disbursement" },
     { name: "Application", href: "/borrower-portal/application" },
     { name: "Messages", href: "/borrower-portal/messages" },
   ];
@@ -42,9 +41,7 @@ export default async function BorrowerPortalLayout({
     <div className="min-h-screen bg-slate-900 text-white flex">
       <aside className="w-64 bg-slate-800 border-r border-slate-700 p-6">
         <h1 className="text-2xl font-bold mb-2">Borrower Portal</h1>
-        <p className="text-sm text-slate-400 mb-8">
-          {session.fullName}
-        </p>
+        <p className="text-sm text-slate-400 mb-8">{session.fullName}</p>
 
         <nav className="space-y-2">
           {navItems.map((item) => {
@@ -77,7 +74,7 @@ export default async function BorrowerPortalLayout({
         </form>
       </aside>
 
-      <main className="flex-1 p-10">{children}</main>
+      <main className="flex-1 min-w-0 p-6 md:p-10">{children}</main>
     </div>
   );
 }

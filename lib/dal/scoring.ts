@@ -1,4 +1,4 @@
-// lib/dal/scoring.ts
+﻿// lib/dal/scoring.ts
 import { getPrisma } from "@/lib/db/prisma";
 
 /**
@@ -14,6 +14,28 @@ export async function getScoring(appId: string) {
 }
 
 export const ScoringDAL = {
+  async getLatestScores(userId: number | string) {
+    const normalizedUserId = Number(userId);
+
+    if (
+      !Number.isSafeInteger(normalizedUserId) ||
+      normalizedUserId <= 0
+    ) {
+      return null;
+    }
+
+    const prisma = await getPrisma();
+
+    return prisma.scoreRecord.findFirst({
+      where: {
+        userId: normalizedUserId,
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    });
+  },
+
   async getByApplication(applicationId: string) {
     const prisma = await getPrisma();
 

@@ -1,7 +1,11 @@
+import { requireAdminApiAccess } from "@/lib/admin-api-auth";
 
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(request: NextRequest) {
+  const authError = await requireAdminApiAccess();
+  if (authError) return authError;
+
   try {
     // Load Prisma at runtime (server-only)
     const { prisma } = await import("@/lib/prisma");

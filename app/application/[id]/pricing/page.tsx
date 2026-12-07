@@ -1,27 +1,49 @@
 import { Suspense } from "react";
+import { notFound } from "next/navigation";
+import { auth } from "@/lib/auth";
+import { getApplicationPricingForSession } from "@/lib/dal/application-pricing-access";
 
-async function getPricing(id: string) {
-  const res = await fetch(
-    `${process.env.NEXT_PUBLIC_BASE_URL}/api/application/${id}/pricing`,
-    { cache: "no-store" }
-  );
+type PricingValues = Record<string, unknown>;
 
-  const json = await res.json();
-  return json.data ?? null;
+type TimelineItem = {
+  id: string;
+  message: string | null;
+  createdAt: Date;
+};
+
+function formatPercent(value: unknown): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? `${value}%`
+    : "—";
 }
 
-export default async function PricingPage({ params }: { params: { id: string } }) {
-  const data = await getPricing(params.id);
+export default async function PricingPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const session = await auth();
 
-  if (!data) {
+  if (!session) {
+    notFound();
+  }
+
+  const result = await getApplicationPricingForSession(id, session);
+
+  if (result.status !== 200) {
+    notFound();
+  }
+
+  const { application, pricing, timeline } = result.data;
+
+  if (!pricing) {
     return (
       <div className="p-6">
         <h1 className="text-xl font-semibold">No pricing data found</h1>
       </div>
     );
   }
-
-  const { application, pricing } = data;
 
   return (
     <div className="p-6 space-y-10">
@@ -33,86 +55,96 @@ export default async function PricingPage({ params }: { params: { id: string } }
         <PricingSummary pricing={pricing} />
         <PricingBreakdown pricing={pricing} />
         <PricingRationale pricing={pricing} />
-        <PricingTimeline pricing={pricing} />
+        <PricingTimeline timeline={timeline} />
       </Suspense>
     </div>
   );
 }
 
-function PricingSummary({ pricing }: { pricing: any }) {
+function PricingSummary({ pricing }: { pricing: PricingValues }) {
   return (
     <section className="border rounded-xl p-6 bg-white shadow-sm">
       <h2 className="text-lg font-semibold mb-4">Summary</h2>
-
       <div className="space-y-2 text-sm">
         <div>
-          <strong>Base Rate:</strong>{" "}
-          {pricing.baseRate != null ? `${pricing.baseRate}%` : "—"}
+          <strong>Base Rate:</strong> {formatPercent(pricing.baseRate)}
         </div>
         <div>
-          <strong>LLPA:</strong>{" "}
-          {pricing.llpa != null ? `${pricing.llpa}%` : "—"}
+          <strong>LLPA:</strong> {formatPercent(pricing.llpa)}
         </div>
         <div>
           <strong>Risk Adjustments:</strong>{" "}
-          {pricing.riskAdjustments != null ? `${pricing.riskAdjustments}%` : "—"}
+          {formatPercent(pricing.riskAdjustments)}
         </div>
         <div>
           <strong>Fraud Adjustments:</strong>{" "}
-          {pricing.fraudAdjustments != null ? `${pricing.fraudAdjustments}%` : "—"}
+          {formatPercent(pricing.fraudAdjustments)}
         </div>
         <div>
-          <strong>Final Rate:</strong>{" "}
-          {pricing.finalRate != null ? `${pricing.finalRate}%` : "—"}
+          <strong>Final Rate:</strong> {formatPercent(pricing.finalRate)}
         </div>
       </div>
     </section>
   );
 }
 
-function PricingBreakdown({ pricing }: { pricing: any }) {
+function PricingBreakdown({ pricing }: { pricing: PricingValues }) {
+  const adjustments = [
+    pricing.llpa,
+    pricing.riskAdjustments,
+    pricing.fraudAdjustments,
+  ];
+
+  const total = adjustments.every(
+    (value) =>
+      typeof value === "number" && Number.isFinite(value)
+  )
+    ? (adjustments as number[]).reduce((sum, value) => sum + value, 0)
+    : null;
+
   return (
     <section className="border rounded-xl p-6 bg-white shadow-sm">
       <h2 className="text-lg font-semibold mb-4">Breakdown</h2>
-
       <div className="space-y-2 text-sm">
         <div>
-          <strong>Base Rate:</strong> {pricing.baseRate ?? "—"}%
+          <strong>Base Rate:</strong> {formatPercent(pricing.baseRate)}
         </div>
         <div>
-          <strong>LLPA:</strong> {pricing.llpa ?? "—"}%
+          <strong>LLPA:</strong> {formatPercent(pricing.llpa)}
         </div>
         <div>
-          <strong>Risk Adjustments:</strong> {pricing.riskAdjustments ?? "—"}%
+          <strong>Risk Adjustments:</strong>{" "}
+          {formatPercent(pricing.riskAdjustments)}
         </div>
         <div>
-          <strong>Fraud Adjustments:</strong> {pricing.fraudAdjustments ?? "—"}%
+          <strong>Fraud Adjustments:</strong>{" "}
+          {formatPercent(pricing.fraudAdjustments)}
         </div>
         <div className="pt-2 border-t">
           <strong>Total Adjustments:</strong>{" "}
-          {(pricing.llpa ?? 0) +
-            (pricing.riskAdjustments ?? 0) +
-            (pricing.fraudAdjustments ?? 0)}
-          %
+          {total === null ? "—" : `${total}%`}
         </div>
       </div>
     </section>
   );
 }
 
-function PricingRationale({ pricing }: { pricing: any }) {
-  const rationale = pricing.rationale ?? [];
+function PricingRationale({ pricing }: { pricing: PricingValues }) {
+  const rationale = Array.isArray(pricing.rationale)
+    ? pricing.rationale.filter(
+        (item): item is string => typeof item === "string"
+      )
+    : [];
 
   return (
     <section className="border rounded-xl p-6 bg-white shadow-sm">
       <h2 className="text-lg font-semibold mb-4">Rationale</h2>
-
       {rationale.length === 0 ? (
         <p className="text-sm text-gray-500">No rationale provided.</p>
       ) : (
         <ul className="space-y-2 text-sm">
-          {rationale.map((r: string, idx: number) => (
-            <li key={idx}>• {r}</li>
+          {rationale.map((item, index) => (
+            <li key={`${index}-${item}`}>• {item}</li>
           ))}
         </ul>
       )}
@@ -120,21 +152,18 @@ function PricingRationale({ pricing }: { pricing: any }) {
   );
 }
 
-function PricingTimeline({ pricing }: { pricing: any }) {
-  const timeline = pricing.timeline ?? [];
-
+function PricingTimeline({ timeline }: { timeline: TimelineItem[] }) {
   return (
     <section className="border rounded-xl p-6 bg-white shadow-sm">
       <h2 className="text-lg font-semibold mb-4">Pricing Timeline</h2>
-
       {timeline.length === 0 ? (
         <p className="text-sm text-gray-500">No timeline events.</p>
       ) : (
         <ul className="space-y-2 text-sm">
-          {timeline.map((t: any, idx: number) => (
-            <li key={idx}>
-              <strong>{t.label}:</strong>{" "}
-              {new Date(t.timestamp).toLocaleString()}
+          {timeline.map((event) => (
+            <li key={event.id}>
+              <strong>{event.message ?? "Pricing event"}:</strong>{" "}
+              {new Date(event.createdAt).toLocaleString()}
             </li>
           ))}
         </ul>

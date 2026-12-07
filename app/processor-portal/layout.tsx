@@ -37,6 +37,7 @@ export default async function ProcessorLayout({
           <Link href="/processor-portal/files">Application Files</Link>
           <Link href="/processor-portal/ocr">OCR Extractions</Link>
           <Link href="/processor-portal/requirements">Requirements Tracker</Link>
+          <Link href="/processor-portal/pricing">Manual Loan Quote</Link>
         </nav>
 
         <form action="/api/logout" method="post">

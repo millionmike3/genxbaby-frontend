@@ -9,7 +9,7 @@ export default function InvestPage() {
   const sendEmail = async (e) => {
     e.preventDefault();
 
-    await fetch("/api/contact-invest", {
+    await fetch("/api/contact", {
       method: "POST",
       body: JSON.stringify(form),
     });

@@ -6,10 +6,10 @@ import { useParams } from "next/navigation";
 type BorrowerDocument = {
   id: string;
   type: string;
-  fileUrl: string;
+  fileUrl: string | null;
   status: string;
   notes?: string | null;
-  createdAt: string;
+  uploadedAt: string;
 };
 
 export default function UnderwriterDocumentsPage() {
@@ -125,7 +125,7 @@ export default function UnderwriterDocumentsPage() {
                       {doc.type.replace("_", " ")}
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Uploaded: {new Date(doc.createdAt).toLocaleString()}
+                      Uploaded: {new Date(doc.uploadedAt).toLocaleString()}
                     </p>
                     <p className="text-sm mt-1">
                       Status:{" "}
@@ -138,14 +138,20 @@ export default function UnderwriterDocumentsPage() {
                     )}
                   </div>
 
-                  <a
-                    href={doc.fileUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-400 underline text-sm"
-                  >
-                    View Document
-                  </a>
+                  {doc.fileUrl ? (
+  <a
+    href={doc.fileUrl}
+    target="_blank"
+    rel="noopener noreferrer"
+    className="text-blue-400 underline text-sm"
+  >
+    View Document
+  </a>
+) : (
+  <span className="text-sm text-amber-400">
+    Secure document link unavailable. Refresh the page and try again.
+  </span>
+)}
                 </div>
 
                 {/* Status Controls */}
