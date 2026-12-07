@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { jwtVerify } from "jose";
-import { JWT_SECRET } from "@/lib/jwt";
+
 import { getPrisma } from "@/lib/prisma";
 
 /* ============================
@@ -57,6 +57,7 @@ export async function GET(
 
   let payload: any;
   try {
+    const { JWT_SECRET } = await import("@/lib/jwt");
     const verified = await jwtVerify(token, JWT_SECRET);
     payload = verified.payload;
 
