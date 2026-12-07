@@ -1,9 +1,10 @@
 import "server-only";
 
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+
 
 export async function requireAdminApiAccess(): Promise<NextResponse | null> {
+  const { auth } = await import('@/lib/auth');
   const session = await auth();
 
   if (!session) {
