@@ -3,14 +3,7 @@ import "server-only";
 import { jwtVerify, type JWTPayload } from "jose";
 import { cookies } from "next/headers";
 
-import {
-  JWT_SECRET,
-  JWT_ISSUER,
-  JWT_AUDIENCE,
-  JWT_ALGORITHMS,
-  isAppRole,
-  type AppRole,
-} from "@/lib/jwt";
+import type { AppRole } from "@/lib/jwt";
 
 import { getPrisma } from "@/lib/db/prisma";
 
@@ -60,6 +53,14 @@ export async function getSession(
   if (!actualToken) return null;
 
   try {
+    const {
+      JWT_SECRET,
+      JWT_ISSUER,
+      JWT_AUDIENCE,
+      JWT_ALGORITHMS,
+      isAppRole,
+    } = await import("@/lib/jwt");
+
     const { payload } = await jwtVerify(actualToken, JWT_SECRET, {
       algorithms: [...JWT_ALGORITHMS],
       issuer: JWT_ISSUER,
