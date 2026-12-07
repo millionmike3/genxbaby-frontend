@@ -1,10 +1,11 @@
 // lib/auth/login.ts
 import bcrypt from "bcryptjs";
 import { SignJWT } from "jose";
-import { JWT_SECRET } from "@/lib/jwt";
+
 import { getPrisma } from "@/lib/db/prisma";
 
 export async function roleLogin(email: string, password: string, expectedRole?: string) {
+  const { JWT_SECRET } = await import('@/lib/jwt');
   const prisma = getPrisma();
 
   // Load user record only
