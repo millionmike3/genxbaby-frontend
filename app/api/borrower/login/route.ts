@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { getPrisma } from "@/lib/prisma";
 import { SignJWT } from "jose";
-import { JWT_SECRET } from "@/lib/jwt";
 
 export async function POST(request: NextRequest) {
   try {
@@ -39,6 +38,7 @@ export async function POST(request: NextRequest) {
     };
 
     // Create JWT using JOSE + Uint8Array secret
+    const { JWT_SECRET } = await import("@/lib/jwt");
     const token = await new SignJWT(payload)
       .setProtectedHeader({ alg: "HS256" })
       .setExpirationTime("7d")
