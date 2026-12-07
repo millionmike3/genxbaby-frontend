@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
-import { walletClient } from "@/lib/viem";
+
 import { CHECK_REGISTRY_ABI } from "@/lib/contract";
 
 export async function POST(request: NextRequest) {
@@ -85,6 +85,7 @@ export async function POST(request: NextRequest) {
     // ---------------------------------------------
     // 6. Execute revokeRole transaction
     // ---------------------------------------------
+    const { walletClient } = await import("@/lib/viem-wallet");
     const txHash = await walletClient.writeContract({
       address: registryAddress as `0x${string}`,
       abi: CHECK_REGISTRY_ABI,

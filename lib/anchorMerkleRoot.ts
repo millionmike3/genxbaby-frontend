@@ -1,4 +1,4 @@
-import { walletClient } from "./viem";
+
 
 /**
  * Anchors a Merkle root to the blockchain using the CheckRegistry contract.
@@ -8,6 +8,7 @@ import { walletClient } from "./viem";
 export default async function anchorMerkleRoot(merkleRoot: string) {
   try {
     // Send transaction to the CheckRegistry contract
+    const { walletClient } = await import("./viem-wallet");
     const txHash = await walletClient.sendTransaction({
       to: process.env.CHECK_REGISTRY_ADDRESS as `0x${string}`,
       data: merkleRoot.startsWith("0x")

@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Load wallet configuration only when the endpoint is invoked.
-    const { walletClient } = await import("@/lib/viem");
+    const { walletClient } = await import("@/lib/viem-wallet");
 
     const txHash = await walletClient.writeContract({
       address: process.env.CHECK_REGISTRY_ADDRESS as `0x${string}`,
