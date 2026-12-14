@@ -1,3 +1,5 @@
+export const dynamic = "force-dynamic";
+
 import { getPrisma } from "@/lib/db/prisma";
 import CheckTable from "../CheckTable";
 
