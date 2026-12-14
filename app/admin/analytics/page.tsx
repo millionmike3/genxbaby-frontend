@@ -1,4 +1,5 @@
 import { ScoringDAL } from "@/lib/dal/scoring";
+export const dynamic = "force-dynamic";
 
 type ScoreRecord = {
   id: string;
