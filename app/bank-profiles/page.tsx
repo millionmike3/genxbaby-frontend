@@ -1,6 +1,8 @@
 import { getPrisma } from "@/lib/db/prisma";
 import Link from "next/link";
 
+export const dynamic = "force-dynamic";
+
 export default async function BankProfilesPage() {
   const prisma = await getPrisma();
 
