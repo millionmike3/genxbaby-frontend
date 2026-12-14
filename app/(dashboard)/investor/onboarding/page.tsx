@@ -1,172 +1,200 @@
+﻿import { redirect } from "next/navigation";
 import { getPrisma } from "@/lib/db/prisma";
-import Link from "next/link";
+import { getSession } from "@/lib/session";
+
+export const dynamic = "force-dynamic";
 
 export default async function InvestorOnboardingPage() {
+  const session = await getSession();
+
+  if (!session) redirect("/login");
+  if (session.role !== "INVESTOR") redirect("/unauthorized");
+
   const prisma = await getPrisma();
 
-  // TODO: Replace with authenticated investor userId
-  const userId = 0;
+  const investor = await prisma.investor.findFirst({
+    where: { userId: session.userId },
+    orderBy: { id: "asc" },
+  });
 
- const investor = await prisma.investor.findFirst({
-  where: { userId },
-});
+  const onboarding = investor
+    ? await prisma.investorOnboarding.findFirst({
+        where: { investorId: investor.id },
+        orderBy: { createdAt: "desc" },
+      })
+    : null;
 
+  let savedDetails: Record<string, unknown> = {};
+
+  if (onboarding?.notes) {
+    try {
+      const parsed: unknown = JSON.parse(onboarding.notes);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        savedDetails = parsed as Record<string, unknown>;
+      }
+    } catch {
+      savedDetails = {};
+    }
+  }
+
+  const profile =
+    typeof savedDetails.profile === "string" ? savedDetails.profile : "";
+
+  const accredited =
+    typeof savedDetails.accredited === "boolean"
+      ? savedDetails.accredited
+      : false;
+
+  const commitment =
+    typeof savedDetails.initialCommitment === "number"
+      ? savedDetails.initialCommitment
+      : "";
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-6 space-y-12">
-      {/* HEADER */}
-      <header>
-        <h1 className="text-3xl font-bold text-[#3CF46B] mb-2">
-          Investor Onboarding
-        </h1>
-        <p className="text-sm text-slate-400">
-          Complete onboarding to activate your Investor Portal.
+    <main className="max-w-3xl space-y-6">
+      <div>
+        <h1 className="text-3xl font-bold text-white">Investor Onboarding</h1>
+        <p className="mt-2 text-slate-300">
+          Complete your investor profile and submit documentation for review.
         </p>
-      </header>
+      </div>
 
-      {/* EXISTING INFO */}
-      {investor && (
-        <section className="bg-neutral-900 border border-neutral-700 rounded-xl p-6 space-y-3">
-          <h2 className="text-xl font-semibold mb-3">Your Information</h2>
-
-          <p className="text-slate-300 text-sm">
-            <strong>Name:</strong> {investor.fullName}
+      {onboarding && (
+        <div className="rounded-lg border border-slate-700 bg-slate-900 p-4">
+          <p className="text-sm text-slate-300">
+            Application status:{" "}
+            <strong className="text-white">{onboarding.status}</strong>
           </p>
-
-          <p className="text-slate-300 text-sm">
-            <strong>Email:</strong> {investor.email}
+          <p className="mt-1 text-xs text-slate-400">
+            KYC documents are subject to review. Uploading a document does not
+            constitute verification or approval.
           </p>
-
-          <p className="text-slate-300 text-sm">
-            <strong>Phone:</strong> {investor.phone}
-          </p>
-
-          <p className="text-slate-300 text-sm">
-            <strong>Accredited:</strong> {investor.accredited ? "Yes" : "No"}
-          </p>
-        </section>
+        </div>
       )}
 
-      {/* ONBOARDING FORM */}
-      <section className="bg-neutral-900 border border-neutral-700 rounded-xl p-6 space-y-6">
-        <h2 className="text-xl font-semibold mb-3">Complete Onboarding</h2>
-
-        <form
-          action="/api/investor/onboarding"
-          method="POST"
-          encType="multipart/form-data"
-          className="space-y-6"
-        >
-          {/* Full Name */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">Full Name</label>
-            <input
-              type="text"
-              name="fullName"
-              defaultValue={investor?.fullName ?? ""}
-              required
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            />
-          </div>
-
-          {/* Email */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">Email</label>
-            <input
-              type="email"
-              name="email"
-              defaultValue={investor?.email ?? ""}
-              required
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            />
-          </div>
-
-          {/* Phone */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">Phone</label>
-            <input
-              type="text"
-              name="phone"
-              defaultValue={investor?.phone ?? ""}
-              required
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            />
-          </div>
-
-          {/* Accreditation */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">
-              Are you an accredited investor?
-            </label>
-            <select
-              name="accredited"
-              required
-              defaultValue={investor?.accredited ? "yes" : "no"}
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            >
-              <option value="yes">Yes</option>
-              <option value="no">No</option>
-            </select>
-          </div>
-
-          {/* Investment Profile */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">
-              Investment Profile
-            </label>
-            <select
-              name="profile"
-              required
-              defaultValue={investor?.profile ?? ""}
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            >
-              <option value="">Choose profile…</option>
-              <option value="CONSERVATIVE">Conservative</option>
-              <option value="BALANCED">Balanced</option>
-              <option value="AGGRESSIVE">Aggressive</option>
-            </select>
-          </div>
-
-          {/* Initial Capital Commitment */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">
-              Initial Capital Commitment (optional)
-            </label>
-            <input
-              type="number"
-              name="initialCommitment"
-              defaultValue={investor?.initialCommitment ?? ""}
-              min={0}
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-              placeholder="Enter amount"
-            />
-          </div>
-
-          {/* KYC Document */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">
-              Upload KYC Document (ID, Passport, etc.)
-            </label>
-            <input
-              type="file"
-              name="kycDoc"
-              required
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            />
-          </div>
-
-          <button className="px-6 py-3 bg-[#3CF46B] text-black font-semibold rounded-lg hover:bg-[#32d05f] transition">
-            Complete Onboarding
-          </button>
-        </form>
-      </section>
-
-      <Link
-        href="/investor"
-        className="inline-block px-4 py-2 bg-neutral-700 rounded-md text-sm hover:bg-neutral-600 transition"
+      <form
+        action="/api/investor/onboarding"
+        method="POST"
+        encType="multipart/form-data"
+        className="space-y-5 rounded-xl border border-slate-700 bg-slate-900 p-6"
       >
-        Back to Investor Portal
-      </Link>
+        <div>
+          <label htmlFor="fullName" className="mb-2 block text-sm text-slate-300">
+            Full legal name
+          </label>
+          <input
+            id="fullName"
+            name="fullName"
+            defaultValue={investor?.name ?? session.fullName ?? ""}
+            required
+            maxLength={150}
+            className="w-full rounded-lg border border-slate-600 bg-slate-950 p-3 text-white"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="email" className="mb-2 block text-sm text-slate-300">
+            Email
+          </label>
+          <input
+            id="email"
+            name="email"
+            type="email"
+            defaultValue={investor?.email ?? session.email ?? ""}
+            required
+            maxLength={254}
+            className="w-full rounded-lg border border-slate-600 bg-slate-950 p-3 text-white"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="phone" className="mb-2 block text-sm text-slate-300">
+            Phone
+          </label>
+          <input
+            id="phone"
+            name="phone"
+            type="tel"
+            defaultValue={investor?.phone ?? ""}
+            required
+            maxLength={30}
+            className="w-full rounded-lg border border-slate-600 bg-slate-950 p-3 text-white"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="accredited" className="mb-2 block text-sm text-slate-300">
+            Accredited investor declaration
+          </label>
+          <select
+            id="accredited"
+            name="accredited"
+            defaultValue={accredited ? "yes" : "no"}
+            required
+            className="w-full rounded-lg border border-slate-600 bg-slate-950 p-3 text-white"
+          >
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="profile" className="mb-2 block text-sm text-slate-300">
+            Investment profile
+          </label>
+          <select
+            id="profile"
+            name="profile"
+            defaultValue={profile}
+            required
+            className="w-full rounded-lg border border-slate-600 bg-slate-950 p-3 text-white"
+          >
+            <option value="">Choose profile...</option>
+            <option value="CONSERVATIVE">Conservative</option>
+            <option value="BALANCED">Balanced</option>
+            <option value="AGGRESSIVE">Aggressive</option>
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor="initialCommitment"
+            className="mb-2 block text-sm text-slate-300"
+          >
+            Initial investment commitment
+          </label>
+          <input
+            id="initialCommitment"
+            name="initialCommitment"
+            type="number"
+            min="0"
+            step="0.01"
+            defaultValue={commitment}
+            className="w-full rounded-lg border border-slate-600 bg-slate-950 p-3 text-white"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="kycDoc" className="mb-2 block text-sm text-slate-300">
+            KYC document (PDF, JPEG, or PNG; maximum 10 MB)
+          </label>
+          <input
+            id="kycDoc"
+            name="kycDoc"
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+            required
+            className="block w-full text-sm text-slate-300"
+          />
+        </div>
+
+        <button
+          type="submit"
+          className="rounded-lg bg-purple-600 px-6 py-3 font-semibold text-white hover:bg-purple-700"
+        >
+          Submit for Review
+        </button>
+      </form>
     </main>
   );
 }
