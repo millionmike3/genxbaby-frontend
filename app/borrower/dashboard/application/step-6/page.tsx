@@ -1,7 +1,8 @@
 "use server";
-
 import { getPrisma } from "@/lib/db/prisma";
 import Link from "next/link";
+
+export const dynamic = "force-dynamic";
 
 export default async function Step6PropertyDetails() {
   const prisma = await getPrisma();
