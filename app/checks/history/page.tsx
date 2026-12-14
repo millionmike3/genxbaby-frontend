@@ -1,3 +1,5 @@
+export const dynamic = "force-dynamic";
+
 import { getPrisma } from "@/lib/db/prisma";
 import CheckHistoryClient from "./CheckHistoryClient";
 import { CheckHistoryItem } from "./types";
