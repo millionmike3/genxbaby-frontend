@@ -1,4 +1,3 @@
-"use server";
 import { getPrisma } from "@/lib/db/prisma";
 import Link from "next/link";
 
