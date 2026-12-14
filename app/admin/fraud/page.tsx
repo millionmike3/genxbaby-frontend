@@ -1,6 +1,7 @@
-
 import { Suspense } from "react";
 import { getPrisma } from "@/lib/prisma";
+
+export const dynamic = "force-dynamic";
 
 //
 // 1. Fraud Events (raw payloads, anchored hashes, scores)

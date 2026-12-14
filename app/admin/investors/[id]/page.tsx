@@ -1,9 +1,12 @@
-"use server";
+import Link from "next/link";
+
 
 import { getPrisma } from "@/lib/db/prisma";
 import { ScoringDAL } from "@/lib/dal/scoring";
 import { classify } from "@/lib/scoring";
-import Link from "next/link";
+
+export const dynamic = "force-dynamic";
+
 
 function statusColor(status: string) {
   switch (status) {

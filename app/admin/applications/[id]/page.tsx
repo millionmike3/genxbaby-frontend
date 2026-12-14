@@ -1,8 +1,9 @@
-"use server";
 
 import { getPrisma } from "@/lib/prisma";
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
+
+export const dynamic = "force-dynamic";
 
 type ApplicationWithRelations = Prisma.ApplicationGetPayload<{
   include: {

@@ -1,8 +1,8 @@
-"use server";
-
 import { getPrisma } from "@/lib/prisma";
 import { ScoringDAL } from "@/lib/dal/scoring";
 import { classify } from "@/lib/scoring";
+
+export const dynamic = "force-dynamic";
 
 interface PageProps {
   params: {

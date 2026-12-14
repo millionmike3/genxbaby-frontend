@@ -1,7 +1,10 @@
-"use server";
+import Link from "next/link";
+
 
 import { getPrisma } from "@/lib/db/prisma";
-import Link from "next/link";
+
+export const dynamic = "force-dynamic";
+
 
 interface PageProps {
   params: {

@@ -1,5 +1,6 @@
-
 import { getPrisma } from "@/lib/prisma";
+
+export const dynamic = "force-dynamic";
 
 async function getAdjustments() {
   const prisma = await getPrisma();
