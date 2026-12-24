@@ -1,9 +1,9 @@
 import { NextResponse, NextRequest } from "next/server";
 
-export async function GET(request: NextRequest, { params }: { params: Record<string, string> }) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ bankProfileId: string }> }) {
   try {
     // Next.js 16 requires awaiting params
-    const { bankProfileId } = params;
+    const { bankProfileId } = await params;
 
     if (!bankProfileId) {
       return NextResponse.json(

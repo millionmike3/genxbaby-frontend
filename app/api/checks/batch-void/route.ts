@@ -3,8 +3,7 @@ import { getPrisma } from "@/lib/prisma";
 import { generateCheckPdf } from "@/lib/pdf/checkGenerator";
 
 export async function POST(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  request: NextRequest
 ) {
   try {
     const { checkIds } = await request.json();

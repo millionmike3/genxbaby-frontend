@@ -15,8 +15,7 @@ interface EnvironmentInput {
 }
 
 export async function POST(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  request: NextRequest
 ) {
   const body = (await request.json()) as EnvironmentInput;
 
