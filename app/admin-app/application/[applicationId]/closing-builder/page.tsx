@@ -1,117 +1,175 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
 type DocItem = {
   id: string;
-  label: string;
   type: string;
-  fileUrl?: string;
-  includeInClosing: boolean;
+  label: string;
+  source: string;
+  status?: string;
+  uploadedAt: string;
 };
 
 export default function AdminClosingPackageBuilderPage() {
-  const { applicationId } = useParams();
+  const params = useParams();
+  const applicationId = String(params.applicationId ?? "");
+
   const [docs, setDocs] = useState<DocItem[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-
-  async function load() {
-    const res = await fetch(`/api/application/${applicationId}/checklist`);
-    const data = await res.json();
-    if (data.success) {
-      setDocs(
-        data.documents.map((d: any) => ({
-          id: d.id,
-          label: d.label,
-          type: d.type,
-          fileUrl: d.fileUrl,
-          includeInClosing: d.includeInClosing ?? false,
-        }))
-      );
-    }
-    setLoading(false);
-  }
-
-  async function toggle(docId: string) {
-    setDocs((prev) =>
-      prev.map((d) =>
-        d.id === docId ? { ...d, includeInClosing: !d.includeInClosing } : d
-      )
-    );
-  }
-
-  async function save() {
-    setSaving(true);
-    await fetch(`/api/admin/closing-package/${applicationId}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ docs }),
-    });
-    setSaving(false);
-    alert("Closing package configuration saved.");
-  }
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    load();
-  }, []);
+    let active = true;
+
+    async function load() {
+      try {
+        const response = await fetch(
+          `/api/closing-package/${encodeURIComponent(applicationId)}/documents`,
+          { cache: "no-store" }
+        );
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.error || "Unable to load uploaded documents.");
+        }
+
+        if (active) {
+          setDocs(data.documents);
+          setSelected(data.documents.map((doc: DocItem) => doc.id));
+        }
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : "Unable to load documents.");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    if (applicationId) load();
+    return () => { active = false; };
+  }, [applicationId]);
+
+  function toggle(id: string) {
+    setSelected((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id]
+    );
+  }
+
+  async function downloadPackage() {
+    setError("");
+
+    if (!selected.length) {
+      setError("Select at least one document.");
+      return;
+    }
+
+    setGenerating(true);
+    try {
+      const response = await fetch(
+        `/api/closing-package/${encodeURIComponent(applicationId)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ documentIds: selected }),
+        }
+      );
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.error || "Closing package generation failed.");
+      }
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `closing-package-${applicationId}.zip`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Package generation failed.");
+    } finally {
+      setGenerating(false);
+    }
+  }
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
-        Loading closing package builder...
-      </div>
-    );
+    return <main className="min-h-screen bg-slate-950 text-white p-10">Loading uploaded documents...</main>;
   }
 
   return (
     <main className="min-h-screen bg-slate-950 text-white p-10">
-      <div className="max-w-5xl mx-auto space-y-8">
+      <div className="max-w-5xl mx-auto space-y-6">
         <h1 className="text-3xl font-bold">Closing Package Builder</h1>
         <p className="text-slate-400">
-          Select which documents will be included in the final closing package.
+          Select uploaded documents to include in the ZIP package.
+          The ZIP includes a manifest listing included and excluded files.
         </p>
 
-        <div className="space-y-3 border border-slate-800 rounded p-6">
-          {docs.map((d) => (
-            <div
-              key={d.id}
-              className="flex items-center justify-between border-b border-slate-800 py-2"
-            >
-              <div>
-                <p className="font-semibold">{d.label}</p>
-                <p className="text-xs text-slate-400">{d.type}</p>
-              </div>
-              <div className="flex items-center gap-3">
-                {d.fileUrl && (
-                  <a
-                    href={d.fileUrl}
-                    target="_blank"
-                    className="text-blue-400 underline text-sm"
-                  >
-                    View
-                  </a>
-                )}
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={d.includeInClosing}
-                    onChange={() => toggle(d.id)}
-                  />
-                  Include
-                </label>
-              </div>
+        {error && (
+          <p role="alert" className="rounded border border-red-800 bg-red-950 p-3 text-red-300">
+            {error}
+          </p>
+        )}
+
+        {docs.length === 0 ? (
+          <p className="rounded border border-slate-800 p-5 text-slate-300">
+            No uploaded document records were found for this application.
+          </p>
+        ) : (
+          <div className="space-y-3 rounded border border-slate-800 p-6">
+            <div className="flex justify-between text-sm text-slate-400">
+              <span>{docs.length} uploaded document record(s)</span>
+              <button
+                type="button"
+                className="underline"
+                onClick={() => setSelected(docs.map((doc) => doc.id))}
+              >
+                Select all
+              </button>
             </div>
-          ))}
-        </div>
+
+            {docs.map((doc) => (
+              <label
+                key={`${doc.source}-${doc.id}`}
+                className="flex items-center justify-between gap-4 border-b border-slate-800 py-3"
+              >
+                <span>
+                  <span className="block font-semibold">{doc.label || doc.type}</span>
+                  <span className="block text-xs text-slate-400">
+                    {doc.source}
+                    {doc.status ? ` · ${doc.status}` : ""}
+                    {" · "}
+                    {new Date(doc.uploadedAt).toLocaleString()}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(doc.id)}
+                  onChange={() => toggle(doc.id)}
+                  aria-label={`Include ${doc.label || doc.type}`}
+                />
+              </label>
+            ))}
+          </div>
+        )}
 
         <button
-          disabled={saving}
-          onClick={save}
-          className="px-4 py-2 bg-green-600 rounded text-sm font-semibold"
+          type="button"
+          disabled={generating || selected.length === 0}
+          onClick={downloadPackage}
+          className="rounded bg-emerald-600 px-5 py-3 font-semibold text-white disabled:opacity-50"
         >
-          {saving ? "Saving..." : "Save Closing Package"}
+          {generating ? "Generating ZIP..." : `Generate Closing ZIP (${selected.length})`}
         </button>
       </div>
     </main>

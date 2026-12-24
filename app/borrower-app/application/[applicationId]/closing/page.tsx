@@ -1,88 +1,123 @@
-"use client";
+﻿"use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
 export default function BorrowerClosingPackagePage() {
-  const { applicationId } = useParams();
+  const params = useParams();
+  const applicationId = String(params.applicationId ?? "");
 
   const [milestone, setMilestone] = useState("");
-  const [closingDocs, setClosingDocs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState("");
 
-  async function load() {
-    const appRes = await fetch(`/api/application/${applicationId}`);
-    const appData = await appRes.json();
+  const load = useCallback(async () => {
+    try {
+      const response = await fetch(
+        `/api/application/${encodeURIComponent(applicationId)}`,
+        { cache: "no-store" }
+      );
+      const data = await response.json();
 
-    if (appData.success) {
-      setMilestone(appData.application.milestone);
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "Unable to load application status.");
+      }
+
+      setMilestone(data.application?.milestone ?? "");
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load application status.");
+    } finally {
+      setLoading(false);
     }
-
-    const docRes = await fetch(`/api/documents/${applicationId}/closing`);
-    const docData = await docRes.json();
-
-    if (docData.success) {
-      setClosingDocs(docData.documents);
-    }
-
-    setLoading(false);
-  }
+  }, [applicationId]);
 
   useEffect(() => {
-    load();
+    if (!applicationId) return;
 
-    const evtSource = new EventSource(
-      `/api/underwriting/${applicationId}/events`
+    void load();
+
+    const events = new EventSource(
+      `/api/underwriting/${encodeURIComponent(applicationId)}/events`
     );
+    events.onmessage = () => { void load(); };
 
-    evtSource.onmessage = () => load();
+    return () => events.close();
+  }, [applicationId, load]);
 
-    return () => evtSource.close();
-  }, [applicationId]);
+  async function downloadPackage() {
+    setError("");
+    setDownloading(true);
+
+    try {
+      const response = await fetch(
+        `/api/closing-package/${encodeURIComponent(applicationId)}`,
+        { method: "GET", cache: "no-store" }
+      );
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.error || "Closing package is not available.");
+      }
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `closing-package-${applicationId}.zip`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Download failed.");
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-white">
+      <main className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
         Loading closing package...
-      </div>
+      </main>
     );
   }
 
-  const isCTC = milestone === "Clear to Close";
+  const isCTC = milestone.trim().toLowerCase() === "clear to close";
 
   return (
     <main className="min-h-screen bg-slate-950 text-white p-10">
-      <div className="max-w-3xl mx-auto space-y-10">
-
+      <div className="max-w-3xl mx-auto space-y-8">
         <h1 className="text-3xl font-bold">Closing Package</h1>
 
+        {error && (
+          <p role="alert" className="rounded border border-red-800 bg-red-950 p-3 text-red-300">
+            {error}
+          </p>
+        )}
+
         {!isCTC ? (
-          <p className="text-red-400">
+          <p className="text-slate-300">
             Your closing package will be available once your loan is Clear to Close.
           </p>
         ) : (
           <>
-            <p className="text-green-400 text-lg font-semibold">
-              Your loan is Clear to Close!
+            <p className="text-emerald-400 text-lg font-semibold">
+              Your loan is Clear to Close.
             </p>
-
-            <div className="space-y-4">
-              {closingDocs.map((doc) => (
-                <div
-                  key={doc.id}
-                  className="border border-slate-800 rounded p-4 flex justify-between"
-                >
-                  <p className="font-semibold">{doc.name}</p>
-                  <a
-                    href={doc.url}
-                    target="_blank"
-                    className="text-blue-400 underline text-sm"
-                  >
-                    View
-                  </a>
-                </div>
-              ))}
-            </div>
+            <p className="text-slate-300">
+              Download your available closing documents together in one ZIP file.
+            </p>
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={downloadPackage}
+              className="rounded bg-emerald-600 px-5 py-3 font-semibold text-white disabled:opacity-50"
+            >
+              {downloading ? "Preparing download..." : "Download Closing Package (ZIP)"}
+            </button>
           </>
         )}
       </div>
