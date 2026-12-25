@@ -1,83 +1,93 @@
-import { auth, requireRole } from "@/lib/auth";
-import { getPrisma } from "@/lib/db/prisma";
+﻿import { auth } from "@/lib/auth";
+import { getPrisma } from "@/lib/prisma";
+import { redirect } from "next/navigation";
 
-export default async function InvestorScoringPage() {
-  // 🔒 Enforce investor role
-  await requireRole(["INVESTOR"]);
+export const dynamic = "force-dynamic";
 
-  // 🔐 Read verified session from auth_token
+export default async function InvestorPositionsPage() {
   const session = await auth();
-  if (!session?.user) {
-    throw new Error("Not authenticated");
+
+  if (!session || session.role !== "INVESTOR" || !session.userId) {
+    redirect("/login");
   }
 
   const prisma = await getPrisma();
-
-  // Fetch investor scoring records using unified session.user.id
-  const investor = await prisma.investor.findFirst({
-    where: { userId: session.user.id },
-    include: {
-      investorRiskScore: true,
-      investorBehaviorScore: true,
-      investorLiquidityScore: true,
+  const positions = await prisma.position.findMany({
+    where: { investorId: session.userId },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      note: true,
+      amount: true,
+      yield: true,
+      createdAt: true,
     },
   });
 
-  if (!investor) {
-    return (
-      <main className="px-6 md:px-12 lg:px-20 py-16 text-white bg-slate-900">
-        <h1 className="text-4xl font-bold mb-4">Investor Scoring</h1>
-        <p className="text-slate-300">No investor record found.</p>
-      </main>
-    );
-  }
+  const totalPrincipal = positions.reduce(
+    (sum, position) => sum + position.amount,
+    0
+  );
 
   return (
-    <main className="px-6 md:px-12 lg:px-20 py-16 text-white bg-slate-900">
-      <h1 className="text-4xl font-bold mb-6">Scoring</h1>
+    <main className="space-y-8 p-8 text-white">
+      <header>
+        <h1 className="text-4xl font-bold">Positions</h1>
+        <p className="mt-2 text-slate-300">
+          Review positions recorded for your investor account.
+        </p>
+      </header>
 
-      <section className="grid md:grid-cols-3 gap-6">
-        {/* Risk Score */}
-        <div className="bg-slate-800/70 border border-slate-700 rounded-xl p-5">
-          <h2 className="text-lg font-semibold mb-2">Risk Score</h2>
-          <p className="text-3xl font-bold">
-            {investor.investorRiskScore?.score?.toFixed(2) ?? "—"}
-          </p>
-          <pre className="mt-3 text-xs bg-slate-900/70 p-3 rounded-lg text-slate-300">
-            {JSON.stringify(investor.investorRiskScore?.factors ?? {}, null, 2)}
-          </pre>
-        </div>
-
-        {/* Behavior Score */}
-        <div className="bg-slate-800/70 border border-slate-700 rounded-xl p-5">
-          <h2 className="text-lg font-semibold mb-2">Behavior Score</h2>
-          <p className="text-3xl font-bold">
-            {investor.investorBehaviorScore?.behaviorScore?.toFixed(2) ?? "—"}
-          </p>
-          <pre className="mt-3 text-xs bg-slate-900/70 p-3 rounded-lg text-slate-300">
-            {JSON.stringify(
-              investor.investorBehaviorScore?.patterns ?? {},
-              null,
-              2
-            )}
-          </pre>
-        </div>
-
-        {/* Liquidity Score */}
-        <div className="bg-slate-800/70 border border-slate-700 rounded-xl p-5">
-          <h2 className="text-lg font-semibold mb-2">Liquidity Score</h2>
-          <p className="text-3xl font-bold">
-            {investor.investorLiquidityScore?.liquidityScore?.toFixed(2) ?? "—"}
-          </p>
-          <pre className="mt-3 text-xs bg-slate-900/70 p-3 rounded-lg text-slate-300">
-            {JSON.stringify(
-              investor.investorLiquidityScore?.metrics ?? {},
-              null,
-              2
-            )}
-          </pre>
-        </div>
+      <section className="rounded-xl border border-slate-700 bg-slate-800/60 p-6">
+        <p className="text-sm text-slate-400">Recorded position principal</p>
+        <p className="mt-2 text-3xl font-semibold">
+          {totalPrincipal.toLocaleString("en-US", {
+            style: "currency",
+            currency: "USD",
+          })}
+        </p>
+        <p className="mt-1 text-sm text-slate-400">
+          {positions.length} recorded position{positions.length === 1 ? "" : "s"}
+        </p>
       </section>
+
+      {positions.length === 0 ? (
+        <p className="text-slate-400">No positions have been recorded.</p>
+      ) : (
+        <section className="space-y-4">
+          {positions.map((position) => (
+            <article
+              key={position.id}
+              className="rounded-xl border border-slate-700 bg-slate-800/60 p-6"
+            >
+              <h2 className="text-lg font-semibold">
+                {position.note || "Investment position"}
+              </h2>
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <div>
+                  <p className="text-sm text-slate-400">Principal</p>
+                  <p className="font-semibold">
+                    {position.amount.toLocaleString("en-US", {
+                      style: "currency",
+                      currency: "USD",
+                    })}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-sm text-slate-400">Recorded yield</p>
+                  <p className="font-semibold">{position.yield || "Not recorded"}</p>
+                </div>
+                <div>
+                  <p className="text-sm text-slate-400">Created</p>
+                  <p className="font-semibold">
+                    {position.createdAt.toLocaleDateString()}
+                  </p>
+                </div>
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
     </main>
   );
 }

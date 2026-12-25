@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getFilteredLeads } from "@/lib/db/leads";
 
-export async function GET(request: NextRequest, { params }: { params: Record<string, string> }) {
+export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
 
   const filters = {
@@ -17,7 +17,7 @@ export async function GET(request: NextRequest, { params }: { params: Record<str
   return NextResponse.json(leads);
 }
 
-export async function POST(request: NextRequest, { params }: { params: Record<string, string> }) {
+export async function POST(request: NextRequest) {
   return NextResponse.json({
     error: "Use /api/leads/import for CSV uploads",
   });

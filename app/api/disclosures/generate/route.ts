@@ -1,55 +1,23 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getPrisma } from "@/lib/prisma";
-import { generateInitialDisclosures } from "@/lib/services/disclosures";
-import { getSupabaseServer } from "@/lib/supabase/server";
+﻿import { NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
 
-export async function POST(request: NextRequest) {
-  const formData = await request.formData();
-  const applicationId = formData.get("applicationId") as string | null;
+export async function POST() {
+  const session = await auth();
 
-  if (!applicationId) {
-    return NextResponse.json(
-      { error: "Missing applicationId" },
-      { status: 400 }
-    );
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const prisma = await getPrisma();
-
-  const app = await prisma.application.findUnique({
-    where: { id: applicationId },
-  });
-
-  if (!app) {
-    return NextResponse.json(
-      { error: "Application not found" },
-      { status: 404 }
-    );
+  if (!["ADMIN", "OWNER"].includes(session.role)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  // Initialize Supabase lazily (Next.js 16 safe)
-  const supabase = getSupabaseServer();
-
-  // Generate PDF and upload to Supabase
-  const url = await generateInitialDisclosures(app, supabase);
-
-  // Save disclosure record
-  await prisma.disclosure.create({
-    data: {
-      applicationId,
-      type: "initial",
-      url,
+  return NextResponse.json(
+    {
+      error: "Disclosure generation is temporarily disabled.",
+      message:
+        "The current PDF template has not been approved for mortgage disclosure issuance. Existing disclosure records remain available.",
     },
-  });
-
-  // Timeline event
-  await prisma.timelineEvent.create({
-    data: {
-      applicationId,
-      type: "disclosure_generated",
-      message: "Initial disclosures generated",
-    },
-  });
-
-  return NextResponse.json({ url });
+    { status: 409 }
+  );
 }

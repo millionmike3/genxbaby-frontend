@@ -1,16 +1,24 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 import { DAL } from "@/lib/dal";
 
-export async function GET(request: NextRequest, { params }: { params: Record<string, string> }) {
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ applicationId: string }> }
+) {
   try {
-    const { id } = context.params;
+    const { applicationId } = await params;
+    const pipeline = await DAL.Application.Pipeline.getPipeline(applicationId);
 
-    const pipeline = await DAL.Application.Pipeline.getPipeline(id);
+    if (!pipeline) {
+      return NextResponse.json(
+        { success: false, error: "Application not found" },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json({ success: true, data: pipeline });
-  } catch (err) {
-    console.error("Application Pipeline API Error:", err);
-
+  } catch (error) {
+    console.error("Application Pipeline API Error:", error);
     return NextResponse.json(
       { success: false, error: "Internal Server Error" },
       { status: 500 }

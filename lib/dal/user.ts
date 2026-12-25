@@ -1,34 +1,31 @@
-import { getPrisma } from "@/lib/db/prisma";
+﻿import { getPrisma } from "@/lib/db/prisma";
 
 export const UserDAL = {
-  // ------------------------------------------------------------
-  // BASIC USER FETCH
-  // ------------------------------------------------------------
-  getUserById: async (userId: string) => {
+  getUserById: async (userId: number) => {
     const prisma = await getPrisma();
-
-    return prisma.user.findUnique({
-      where: { id: userId },
-    });
+    return prisma.user.findUnique({ where: { id: userId } });
   },
 
-  getUserWithProfile: async (userId: string) => {
+  getUserWithProfile: async (userId: number) => {
     const prisma = await getPrisma();
 
-    return prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        borrower: true,
-        investor: true,
-        lead: true,
-      },
-    });
+    const [user, borrower] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: userId },
+        include: {
+          owner: true,
+          brokerProfile: true,
+          investors: true,
+          leads: true,
+        },
+      }),
+      prisma.borrower.findUnique({ where: { userId } }),
+    ]);
+
+    return user ? { ...user, borrower } : null;
   },
 
-  // ------------------------------------------------------------
-  // USER + SCORE RECORDS (GLOBAL SCORING)
-  // ------------------------------------------------------------
-  getUserWithScores: async (userId: string) => {
+  getUserWithScores: async (userId: number) => {
     const prisma = await getPrisma();
 
     return prisma.user.findUnique({
@@ -36,97 +33,52 @@ export const UserDAL = {
       include: {
         scoreRecords: {
           orderBy: { createdAt: "desc" },
-          select: {
-            id: true,
-            createdAt: true,
-            updatedAt: true,
-            applicationId: true,
-            userId: true,
-
-            fraudScore: true,
-            riskScore: true,
-            impulsivenessScore: true,
-            factors: true,
-            signals: true,
-            metadata: true,
-          },
         },
       },
     });
   },
 
-  getLatestScore: async (userId: string) => {
+  getLatestScore: async (userId: number) => {
     const prisma = await getPrisma();
 
-    return prisma.scoreRecord.findFirst({
+    return prisma.scoreRecord.findUnique({
       where: { userId },
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        createdAt: true,
-        updatedAt: true,
-        applicationId: true,
-        userId: true,
-
-        fraudScore: true,
-        riskScore: true,
-        impulsivenessScore: true,
-        factors: true,
-        signals: true,
-        metadata: true,
-      },
     });
   },
 
-  // ------------------------------------------------------------
-  // USER + APPLICATIONS
-  // ------------------------------------------------------------
-  getUserWithApplications: async (userId: string) => {
+  getUserWithApplications: async (userId: number) => {
     const prisma = await getPrisma();
 
-    return prisma.user.findUnique({
+    const user = await prisma.user.findUnique({
       where: { id: userId },
-      include: {
-        borrower: {
-          include: {
-            applications: {
-              orderBy: { createdAt: "desc" },
-              include: {
-                underwriting: true,
-                documents: true,
-                disclosures: true,
-                timeline: {
-                  orderBy: { createdAt: "desc" },
-                },
-                scoreRecords: {
-                  orderBy: { createdAt: "desc" },
-                  select: {
-                    id: true,
-                    createdAt: true,
-                    updatedAt: true,
-                    applicationId: true,
-                    userId: true,
+    });
 
-                    fraudScore: true,
-                    riskScore: true,
-                    impulsivenessScore: true,
-                    factors: true,
-                    signals: true,
-                    metadata: true,
-                  },
-                },
-              },
+    if (!user) return null;
+
+    const borrower = await prisma.borrower.findUnique({
+      where: { userId },
+      include: {
+        applications: {
+          orderBy: { createdAt: "desc" },
+          include: {
+            underwriting: true,
+            documents: true,
+            disclosures: true,
+            timeline: {
+              orderBy: { createdAt: "desc" },
+            },
+            scoreRecords: {
+              orderBy: { createdAt: "desc" },
             },
           },
         },
       },
     });
+
+    return { ...user, borrower };
   },
 
-  // ------------------------------------------------------------
-  // USER + FRAUD EVENTS
-  // ------------------------------------------------------------
-  getUserWithFraudEvents: async (userId: string) => {
+  getUserWithFraudEvents: async (userId: number) => {
     const prisma = await getPrisma();
 
     return prisma.user.findUnique({
@@ -139,40 +91,38 @@ export const UserDAL = {
     });
   },
 
-  // ------------------------------------------------------------
-  // USER + SERVICING SIGNALS
-  // ------------------------------------------------------------
-  getUserWithServicingSignals: async (userId: string) => {
+  getUserWithServicingSignals: async (userId: number) => {
     const prisma = await getPrisma();
 
     return prisma.user.findUnique({
       where: { id: userId },
       include: {
-        ServicingEventScore: true,
-        ServicingRiskSignal: true,
+        UserRiskScore: true,
+        UserRiskSignal: true,
       },
     });
   },
 
-  // ------------------------------------------------------------
-  // USER + UNDERWRITING
-  // ------------------------------------------------------------
-  getUserWithUnderwriting: async (userId: string) => {
+  getUserWithUnderwriting: async (userId: number) => {
     const prisma = await getPrisma();
 
-    return prisma.user.findUnique({
+    const user = await prisma.user.findUnique({
       where: { id: userId },
+    });
+
+    if (!user) return null;
+
+    const borrower = await prisma.borrower.findUnique({
+      where: { userId },
       include: {
-        borrower: {
+        applications: {
           include: {
-            applications: {
-              include: {
-                underwriting: true,
-              },
-            },
+            underwriting: true,
           },
         },
       },
     });
+
+    return { ...user, borrower };
   },
 };

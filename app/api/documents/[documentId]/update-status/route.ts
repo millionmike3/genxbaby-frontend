@@ -1,119 +1,206 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
 import {
-requireApplicationDocumentAccess,
-applicationAccessErrorResponse,
-ApplicationAccessError,
+  requireApplicationDocumentAccess,
+  applicationAccessErrorResponse,
+  ApplicationAccessError,
 } from "@/lib/dal/application-document-access";
 import { emitUnderwritingEvent } from "@/app/api/underwriting/[applicationId]/events/route";
 
 type RouteContext = {
-params: Promise<{ documentId: string }>;
+  params: Promise<{ documentId: string }>;
 };
 
+export const dynamic = "force-dynamic";
+
 const ALLOWED_STATUSES = new Set([
-"accepted",
-"rejected",
-"needs_clarification",
+  "accepted",
+  "rejected",
+  "needs_clarification",
 ]);
 
+async function authorizeDocumentReview(documentId: string) {
+  const session = await auth();
+
+  if (!session) {
+    throw new ApplicationAccessError("Unauthorized", 401);
+  }
+
+  const applicationId = await prismaDocumentApplicationId(documentId);
+
+  const { prisma, session: authorizedSession } =
+    await requireApplicationDocumentAccess(applicationId);
+
+  if (authorizedSession.role === "BORROWER") {
+    throw new ApplicationAccessError("Forbidden", 403);
+  }
+
+  return { prisma, applicationId };
+}
+
 export async function POST(
-req: Request,
-{ params }: RouteContext
+  req: Request,
+  { params }: RouteContext
 ) {
-try {
-const { documentId } = await params;
-const body = await req.json();
+  try {
+    const { documentId } = await params;
 
-const { status, notes } = body ?? {};
+    // Authenticate before parsing or looking up the document.
+    const session = await auth();
 
-if (typeof status !== "string" || !ALLOWED_STATUSES.has(status)) {
-return NextResponse.json(
-{ success: false, error: "Invalid document status" },
-{ status: 400 }
-);
+    if (!session) {
+      return NextResponse.json(
+        { success: false, error: "Unauthorized" },
+        { status: 401 }
+      );
+    }
+
+    const body = await req.json();
+    const { status, notes } = body ?? {};
+
+    if (typeof status !== "string" || !ALLOWED_STATUSES.has(status)) {
+      return NextResponse.json(
+        { success: false, error: "Invalid document status" },
+        { status: 400 }
+      );
+    }
+
+    if (
+      notes !== undefined &&
+      notes !== null &&
+      (typeof notes !== "string" || notes.length > 2000)
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Notes must be text no longer than 2000 characters",
+        },
+        { status: 400 }
+      );
+    }
+
+    const { prisma, applicationId } =
+      await authorizeDocumentReview(documentId);
+
+    const updated = await prisma.borrowerDocument.update({
+      where: { id: documentId },
+      data: {
+        status,
+        ...(notes !== undefined ? { notes } : {}),
+      },
+    });
+
+    emitUnderwritingEvent(applicationId, {
+      type: "DOC_STATUS_UPDATED",
+      document: {
+        id: updated.id,
+        type: updated.type,
+        status: updated.status,
+        notes: updated.notes,
+        uploadedAt: updated.uploadedAt,
+      },
+    });
+
+    return NextResponse.json({
+      success: true,
+      document: {
+        id: updated.id,
+        type: updated.type,
+        status: updated.status,
+        notes: updated.notes,
+        uploadedAt: updated.uploadedAt,
+      },
+    });
+  } catch (error) {
+    const result = applicationAccessErrorResponse(error);
+
+    return NextResponse.json(
+      { success: false, error: result.error },
+      { status: result.status }
+    );
+  }
 }
 
-if (
-notes !== undefined &&
-notes !== null &&
-(typeof notes !== "string" || notes.length > 2000)
+export async function PATCH(
+  req: Request,
+  { params }: RouteContext
 ) {
-return NextResponse.json(
-{ success: false, error: "Notes must be text no longer than 2000 characters" },
-{ status: 400 }
-);
-}
+  try {
+    const { documentId } = await params;
 
-const { prisma, session } = await requireApplicationDocumentAccess(
-(await prismaDocumentApplicationId(documentId))
-);
+    const session = await auth();
 
-if (session.role === "BORROWER") {
-throw new ApplicationAccessError("Forbidden", 403);
-}
+    if (!session) {
+      return NextResponse.json(
+        { success: false, error: "Unauthorized" },
+        { status: 401 }
+      );
+    }
 
-const existing = await prisma.borrowerDocument.findUnique({
-where: { id: documentId },
-});
+    const body = await req.json();
+    const { notes } = body ?? {};
 
-if (!existing || !existing.applicationId) {
-return NextResponse.json(
-{ success: false, error: "Document not found" },
-{ status: 404 }
-);
-}
+    if (typeof notes !== "string" || notes.length > 2000) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Notes must be text no longer than 2000 characters",
+        },
+        { status: 400 }
+      );
+    }
 
-const updated = await prisma.borrowerDocument.update({
-where: { id: documentId },
-data: {
-status,
-...(notes !== undefined ? { notes } : {}),
-},
-});
+    const { prisma, applicationId } =
+      await authorizeDocumentReview(documentId);
 
-emitUnderwritingEvent(existing.applicationId, {
-type: "DOC_STATUS_UPDATED",
-document: {
-id: updated.id,
-type: updated.type,
-status: updated.status,
-notes: updated.notes,
-uploadedAt: updated.uploadedAt,
-},
-});
+    const updated = await prisma.borrowerDocument.update({
+      where: { id: documentId },
+      data: { notes },
+    });
 
-return NextResponse.json({
-success: true,
-document: {
-id: updated.id,
-type: updated.type,
-status: updated.status,
-notes: updated.notes,
-uploadedAt: updated.uploadedAt,
-},
-});
-} catch (error) {
-const result = applicationAccessErrorResponse(error);
+    emitUnderwritingEvent(applicationId, {
+      type: "DOC_NOTES_UPDATED",
+      document: {
+        id: updated.id,
+        type: updated.type,
+        status: updated.status,
+        notes: updated.notes,
+        uploadedAt: updated.uploadedAt,
+      },
+    });
 
-return NextResponse.json(
-{ success: false, error: result.error },
-{ status: result.status }
-);
-}
+    return NextResponse.json({
+      success: true,
+      document: {
+        id: updated.id,
+        type: updated.type,
+        status: updated.status,
+        notes: updated.notes,
+        uploadedAt: updated.uploadedAt,
+      },
+    });
+  } catch (error) {
+    const result = applicationAccessErrorResponse(error);
+
+    return NextResponse.json(
+      { success: false, error: result.error },
+      { status: result.status }
+    );
+  }
 }
 
 async function prismaDocumentApplicationId(documentId: string) {
-const { getPrisma } = await import("@/lib/db/prisma");
-const prisma = await getPrisma();
+  const { getPrisma } = await import("@/lib/db/prisma");
+  const prisma = await getPrisma();
 
-const document = await prisma.borrowerDocument.findUnique({
-where: { id: documentId },
-select: { applicationId: true },
-});
+  const document = await prisma.borrowerDocument.findUnique({
+    where: { id: documentId },
+    select: { applicationId: true },
+  });
 
-if (!document?.applicationId) {
-throw new ApplicationAccessError("Document not found", 404);
-}
+  if (!document?.applicationId) {
+    throw new ApplicationAccessError("Document not found", 404);
+  }
 
-return document.applicationId;
+  return document.applicationId;
 }

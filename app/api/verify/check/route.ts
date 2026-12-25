@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
 
 export async function GET(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  request: NextRequest
 ) {
   try {
     const { searchParams } = new URL(request.url);

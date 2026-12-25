@@ -5,10 +5,10 @@ import { emitUnderwritingEvent } from "@/app/api/underwriting/[applicationId]/ev
 
 export async function POST(
   req: Request,
-  { params }: { params: { applicationId: string } }
+  { params }: { params: Promise<{ applicationId: string }> }
 ) {
   try {
-    const { applicationId } = params;
+    const { applicationId } = await params;
 
     const app = await prisma.application.findUnique({
       where: { id: applicationId },

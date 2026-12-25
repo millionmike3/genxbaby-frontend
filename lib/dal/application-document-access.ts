@@ -63,7 +63,7 @@ export async function requireApplicationDocumentAccess(
     return { prisma, session, application };
   }
 
-  if (session.role === "ADMIN" || session.role === "UNDERWRITER") {
+  if (session.role === "ADMIN" || session.role === "UNDERWRITER" || session.role === "OWNER") {
     return { prisma, session, application };
   }
 

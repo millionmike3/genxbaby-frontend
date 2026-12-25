@@ -1,11 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: Record<string, string> }
+  { params }: { params: Promise<{ documentId: string }> }
 ) {
   try {
-    const { id } = params;
+    const { documentId: id } = await params;
 
     // Load Prisma at runtime (server-only)
     const { prisma } = await import("@/lib/prisma");
@@ -19,7 +19,6 @@ export async function GET(
         fraudScore: true,
         fraudSignals: true,
         embedColor: true,
-        metadata: true,
         createdAt: true,
 
         classifications: {

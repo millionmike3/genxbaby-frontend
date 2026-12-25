@@ -1,59 +1,129 @@
-import { NextResponse } from "next/server";
-import { getPrisma } from "@/lib/db/prisma";
+﻿import { NextResponse } from "next/server";
+import { getPrisma } from "@/lib/prisma";
+import { getSession } from "@/lib/session";
 
-export async function POST(req: Request) {
-  const prisma = await getPrisma();
-  const data = await req.formData();
+export const dynamic = "force-dynamic";
 
-  const loanType = String(data.get("loanType"));
-  const rate = Number(data.get("rate"));
-  const downPayment = Number(data.get("downPayment"));
-  const taxes = Number(data.get("taxes"));
-  const insurance = Number(data.get("insurance"));
-  const hoa = Number(data.get("hoa") ?? 0);
+function readNonNegativeNumber(formData: FormData, key: string) {
+  const raw = formData.get(key);
+  if (raw === null || raw === "") return 0;
 
-  const userId = 0;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) return null;
 
-  const borrower = await prisma.borrower.findFirst({
-    where: { userId },
-    include: {
-      income: true,
+  return value;
+}
+
+export async function POST(request: Request) {
+  const session = await getSession();
+
+  if (!session) {
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+
+  if (session.role !== "BORROWER" || !session.borrowerId) {
+    return NextResponse.redirect(new URL("/unauthorized", request.url));
+  }
+
+  const formData = await request.formData();
+
+  const loanType = String(formData.get("loanType") ?? "CONVENTIONAL");
+  const allowedLoanTypes = ["CONVENTIONAL", "FHA", "VA", "NONQM"];
+
+  if (!allowedLoanTypes.includes(loanType)) {
+    return NextResponse.json({ error: "Invalid loan program." }, { status: 400 });
+  }
+
+  const downPayment = readNonNegativeNumber(formData, "downPayment");
+  const monthlyTaxes = readNonNegativeNumber(formData, "monthlyTaxes");
+  const monthlyInsurance = readNonNegativeNumber(formData, "monthlyInsurance");
+  const monthlyHoa = readNonNegativeNumber(formData, "monthlyHoa");
+
+  const interestRate = Number(formData.get("interestRate"));
+  const termYears = Number(formData.get("termYears"));
+
+  if (
+    downPayment === null ||
+    monthlyTaxes === null ||
+    monthlyInsurance === null ||
+    monthlyHoa === null ||
+    !Number.isFinite(interestRate) ||
+    interestRate < 0 ||
+    interestRate > 30 ||
+    ![10, 15, 20, 30].includes(termYears)
+  ) {
+    return NextResponse.json(
+      { error: "Please enter valid calculator values." },
+      { status: 400 }
+    );
+  }
+
+  const prisma = getPrisma();
+
+  const application = await prisma.application.findFirst({
+    where: { borrowerId: session.borrowerId },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!application) {
+    return NextResponse.redirect(new URL("/borrower/application", request.url));
+  }
+
+  const incomeRecords = await prisma.borrowerIncome.findMany({
+    where: {
+      borrowerId: session.borrowerId,
+      applicationId: application.id,
     },
   });
 
-  const totalMonthlyIncome =
-    borrower?.income.reduce((acc, i) => acc + i.monthlyAmount, 0) ?? 0;
+  const monthlyIncome = incomeRecords.reduce((total, item) => {
+    const componentTotal =
+      (item.w2IncomeMonthly ?? 0) +
+      (item.contractorIncomeMonthly ?? 0) +
+      (item.selfEmploymentIncomeMonthly ?? 0) +
+      (item.otherIncomeMonthly ?? 0);
 
-  // Mortgage rule: Max DTI 45%
-  const maxMonthlyPayment = totalMonthlyIncome * 0.45;
+    return total + (item.totalIncomeMonthly ?? componentTotal);
+  }, 0);
 
-  // Taxes + insurance monthly
-  const tiMonthly = taxes / 12 + insurance / 12 + hoa;
+  if (monthlyIncome <= 0) {
+    return NextResponse.json(
+      { error: "No monthly income is available on your application. Update your application before calculating." },
+      { status: 400 }
+    );
+  }
 
-  // Mortgage payment formula
-  const monthlyRate = rate / 100 / 12;
-  const maxMortgagePayment = maxMonthlyPayment - tiMonthly;
+  const maximumHousingPayment =
+    monthlyIncome * 0.45 -
+    monthlyTaxes -
+    monthlyInsurance -
+    monthlyHoa;
 
-  const maxLoanAmount =
-    (maxMortgagePayment * (Math.pow(1 + monthlyRate, 360) - 1)) /
-    (monthlyRate * Math.pow(1 + monthlyRate, 360));
+  const monthlyRate = interestRate / 100 / 12;
+  const numberOfPayments = termYears * 12;
 
-  const maxPurchasePrice = maxLoanAmount + downPayment;
+  let maxLoanAmount = 0;
 
-  // Save affordability result
-  await prisma.affordabilityResult.create({
-    data: {
-      borrowerId: borrower!.id,
-      loanType,
-      rate,
-      downPayment,
-      taxes,
-      insurance,
-      hoa,
-      maxLoanAmount,
-      maxPurchasePrice,
-    },
-  });
+  if (maximumHousingPayment > 0) {
+    if (monthlyRate === 0) {
+      maxLoanAmount = maximumHousingPayment * numberOfPayments;
+    } else {
+      const factor = Math.pow(1 + monthlyRate, numberOfPayments);
+      maxLoanAmount =
+        maximumHousingPayment * ((factor - 1) / (monthlyRate * factor));
+    }
+  }
 
-  return NextResponse.redirect("/affordability/result");
+  maxLoanAmount = Math.max(0, Math.floor(maxLoanAmount));
+  const maxPurchasePrice = Math.max(
+    0,
+    Math.floor(maxLoanAmount + downPayment)
+  );
+
+  const resultUrl = new URL("/affordability/result", request.url);
+  resultUrl.searchParams.set("loanType", loanType);
+  resultUrl.searchParams.set("maxLoanAmount", String(maxLoanAmount));
+  resultUrl.searchParams.set("maxPurchasePrice", String(maxPurchasePrice));
+
+  return NextResponse.redirect(resultUrl);
 }

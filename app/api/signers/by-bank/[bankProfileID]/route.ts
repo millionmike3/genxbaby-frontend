@@ -3,9 +3,9 @@ import { getPrisma } from "@/lib/prisma";
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: Record<string, string> }
+  { params }: { params: Promise<{ bankProfileID: string }> }
 ) {
-  const { bankProfileID } = params;
+  const { bankProfileID } = await params;
 
   const prisma = await getPrisma();
 

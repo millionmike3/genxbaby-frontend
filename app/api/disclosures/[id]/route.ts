@@ -1,19 +1,45 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
+import { getPrisma } from "@/lib/db/prisma";
+import {
+  requireApplicationDocumentAccess,
+  applicationAccessErrorResponse,
+} from "@/lib/dal/application-document-access";
+
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
 
 export async function GET(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  _request: Request,
+  { params }: RouteContext
 ) {
   try {
-    const { id } = params;
+    const session = await auth();
 
-    // Load Prisma at runtime (server-only)
-    const { prisma } = await import("@/lib/prisma");
+    if (!session) {
+      return NextResponse.json(
+        { success: false, error: "Unauthorized" },
+        { status: 401 }
+      );
+    }
+
+    const { id } = await params;
+
+    if (!id) {
+      return NextResponse.json(
+        { success: false, error: "Missing disclosure ID" },
+        { status: 400 }
+      );
+    }
+
+    const prisma = getPrisma();
 
     const disclosure = await prisma.disclosure.findUnique({
       where: { id },
       select: {
         id: true,
+        applicationId: true,
         type: true,
         title: true,
         url: true,
@@ -21,13 +47,22 @@ export async function GET(
       },
     });
 
+    if (!disclosure) {
+      return NextResponse.json(
+        { success: false, error: "Disclosure not found" },
+        { status: 404 }
+      );
+    }
+
+    await requireApplicationDocumentAccess(disclosure.applicationId);
+
     return NextResponse.json({ success: true, data: disclosure });
-  } catch (err) {
-    console.error("Disclosure Lookup Error:", err);
+  } catch (error) {
+    const result = applicationAccessErrorResponse(error);
 
     return NextResponse.json(
-      { success: false, error: "Internal Server Error" },
-      { status: 500 }
+      { success: false, error: result.error },
+      { status: result.status }
     );
   }
 }

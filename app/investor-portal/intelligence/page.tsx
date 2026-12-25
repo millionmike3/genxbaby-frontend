@@ -1,95 +1,155 @@
-import { auth } from "@/lib/auth";
-import { getPrisma } from "@/lib/db/prisma";
+﻿import { auth } from "@/lib/auth";
+import { getPrisma } from "@/lib/prisma";
+import { redirect } from "next/navigation";
 import { InvestorAllocationPieChart } from "../_components/InvestorCharts";
 import { InvestorRiskHeatmap } from "../_components/InvestorRiskHeatmap";
 import { InvestorDiversificationRadar } from "../_components/InvestorDiversificationRadar";
 
+function numericEntries(value: unknown): Array<[string, number]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return [];
+  }
+
+  return Object.entries(value as Record<string, unknown>).filter(
+    (entry): entry is [string, number] =>
+      typeof entry[1] === "number" && Number.isFinite(entry[1])
+  );
+}
+
 export default async function InvestorIntelligencePage() {
-  // 🔐 Read verified session from auth_token
   const session = await auth();
-  if (!session?.user) {
-    throw new Error("Not authenticated");
+
+  if (!session || session.role !== "INVESTOR" || !session.userId) {
+    redirect("/login");
   }
 
   const prisma = await getPrisma();
+  const investor = await prisma.investor.findFirst({
+    where: { userId: session.userId },
+    select: { id: true },
+  });
 
-  const div = await prisma.investorDiversificationAnalytics.findFirst({
-    where: { investorId: session.user.id },
+  if (!investor) {
+    return (
+      <main className="space-y-4 p-8 text-white">
+        <h1 className="text-4xl font-bold">Portfolio Intelligence</h1>
+        <p className="text-slate-400">Investor profile not found.</p>
+      </main>
+    );
+  }
+
+  const onboarding = await prisma.investorOnboarding.findFirst({
+    where: { investorId: investor.id },
     orderBy: { createdAt: "desc" },
+    select: { status: true },
   });
 
-  const alloc = await prisma.investorAllocationDynamics.findFirst({
-    where: { investorId: session.user.id },
-    orderBy: { createdAt: "desc" },
-  });
+  if (onboarding?.status !== "APPROVED") {
+    return (
+      <main className="space-y-4 p-8 text-white">
+        <h1 className="text-4xl font-bold">Portfolio Intelligence</h1>
+        <p className="text-slate-400">
+          Portfolio intelligence is available after investor onboarding approval.
+        </p>
+      </main>
+    );
+  }
 
-  const risk = await prisma.investorRiskScore.findFirst({
-    where: { investorId: session.user.id },
-  });
+  const [diversification, allocation, risk] = await Promise.all([
+    prisma.investorDiversificationAnalytics.findFirst({
+      where: { investorId: investor.id },
+      orderBy: { createdAt: "desc" },
+      select: { factors: true, diversificationScore: true, createdAt: true },
+    }),
+    prisma.investorAllocationDynamics.findFirst({
+      where: { investorId: investor.id },
+      orderBy: { createdAt: "desc" },
+      select: { allocation: true, dynamics: true, createdAt: true },
+    }),
+    prisma.investorRiskScore.findFirst({
+      where: { investorId: investor.id },
+      select: { score: true, factors: true, metadata: true },
+    }),
+  ]);
 
-  const allocationData = alloc
-    ? Object.entries(alloc.allocation ?? {}).map(([label, value]) => ({
-        label,
-        value,
-      }))
-    : [];
+  const allocationEntries = numericEntries(allocation?.allocation);
+  const factorEntries = numericEntries(diversification?.factors);
 
-  const heatmapData = div
-    ? Object.entries(div.factors ?? {}).map(([factor, value], index) => ({
-        factor,
-        value,
-        index: index / Object.keys(div.factors).length,
-      }))
-    : [];
+  const allocationData = allocationEntries.map(([label, value]) => ({
+    label,
+    value,
+  }));
 
-  const radarData = div
-    ? Object.entries(div.factors ?? {}).map(([factor, value]) => ({
-        factor,
-        value,
-      }))
-    : [];
+  const radarData = factorEntries.map(([factor, value]) => ({
+    factor,
+    value,
+  }));
+
+  const heatmapData = factorEntries.map(([factor, value], index) => ({
+    factor,
+    value,
+    index: factorEntries.length > 1 ? index / (factorEntries.length - 1) : 0,
+  }));
 
   return (
-    <div className="space-y-10">
-      <div>
-        <h1 className="text-4xl font-bold mb-4">Portfolio Intelligence</h1>
-        <p className="text-slate-300 text-lg">
-          AI‑powered insights to optimize your investment portfolio.
+    <main className="space-y-8 p-8 text-white">
+      <header>
+        <h1 className="text-4xl font-bold">Portfolio Intelligence</h1>
+        <p className="mt-2 text-lg text-slate-300">
+          Review recorded allocation, diversification, and risk analytics.
         </p>
-      </div>
+      </header>
 
-      {/* Allocation Pie Chart */}
-      <InvestorAllocationPieChart data={allocationData} />
-
-      {/* Diversification Radar Chart */}
-      <InvestorDiversificationRadar data={radarData} />
-
-      {/* Risk Heatmap */}
-      <InvestorRiskHeatmap data={heatmapData} />
-
-      {/* Intelligence Cards */}
-      <div className="space-y-6">
-        <div className="bg-slate-800/60 p-6 rounded-xl border border-slate-700">
-          <h3 className="text-xl font-semibold">Risk Score</h3>
-          <p className="text-3xl font-bold mt-2">
-            {risk?.score?.toFixed(2) ?? "—"}
+      <section className="grid gap-5 md:grid-cols-3">
+        <article className="rounded-xl border border-slate-700 bg-slate-800/60 p-5">
+          <p className="text-sm text-slate-400">Risk score</p>
+          <p className="mt-2 text-3xl font-bold">
+            {typeof risk?.score === "number" ? risk.score.toFixed(2) : "Not recorded"}
           </p>
-        </div>
+        </article>
+        <article className="rounded-xl border border-slate-700 bg-slate-800/60 p-5">
+          <p className="text-sm text-slate-400">Diversification score</p>
+          <p className="mt-2 text-3xl font-bold">
+            {typeof diversification?.diversificationScore === "number"
+              ? diversification.diversificationScore.toFixed(2)
+              : "Not recorded"}
+          </p>
+        </article>
+        <article className="rounded-xl border border-slate-700 bg-slate-800/60 p-5">
+          <p className="text-sm text-slate-400">Allocation categories</p>
+          <p className="mt-2 text-3xl font-bold">{allocationData.length}</p>
+        </article>
+      </section>
 
-        <div className="bg-slate-800/60 p-6 rounded-xl border border-slate-700">
-          <h3 className="text-xl font-semibold">Diversification (Raw)</h3>
-          <pre className="bg-slate-900/70 p-3 rounded-lg text-xs mt-2">
-            {JSON.stringify(div?.factors ?? {}, null, 2)}
-          </pre>
-        </div>
+      {allocationData.length > 0 ? (
+        <InvestorAllocationPieChart data={allocationData} />
+      ) : (
+        <p className="rounded-xl border border-slate-700 bg-slate-800/60 p-6 text-slate-400">
+          No numeric allocation breakdown has been recorded.
+        </p>
+      )}
 
-        <div className="bg-slate-800/60 p-6 rounded-xl border border-slate-700">
-          <h3 className="text-xl font-semibold">Allocation Mix (Raw)</h3>
-          <pre className="bg-slate-900/70 p-3 rounded-lg text-xs mt-2">
-            {JSON.stringify(alloc?.allocation ?? {}, null, 2)}
-          </pre>
-        </div>
-      </div>
-    </div>
+      {radarData.length > 0 ? (
+        <InvestorDiversificationRadar data={radarData} />
+      ) : (
+        <p className="rounded-xl border border-slate-700 bg-slate-800/60 p-6 text-slate-400">
+          No numeric diversification factors have been recorded.
+        </p>
+      )}
+
+      {heatmapData.length > 0 ? (
+        <InvestorRiskHeatmap data={heatmapData} />
+      ) : (
+        <p className="rounded-xl border border-slate-700 bg-slate-800/60 p-6 text-slate-400">
+          No numeric risk factors have been recorded.
+        </p>
+      )}
+
+      <p className="text-xs text-slate-500">
+        {diversification?.createdAt
+          ? `Diversification analytics last recorded ${diversification.createdAt.toLocaleString()}.`
+          : "No diversification analytics timestamp is available."}
+      </p>
+    </main>
   );
 }

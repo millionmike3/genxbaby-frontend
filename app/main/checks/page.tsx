@@ -1,5 +1,6 @@
 import { getBankProfiles } from "@/lib/bankProfiles";
 import ChecksClient from "./ChecksClient";
+export const dynamic = "force-dynamic";
 
 export default async function Page() {
   const profiles = await getBankProfiles();

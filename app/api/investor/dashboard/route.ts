@@ -1,97 +1,198 @@
-import { NextResponse } from "next/server";
-import { getPrisma } from "@/lib/prisma";
-import { jwtVerify } from "jose";
+﻿import { NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
+import { getPrisma } from "@/lib/db/prisma";
 
-const JWT_SECRET = process.env.JWT_SECRET!;
+export const dynamic = "force-dynamic";
 
-export async function GET(req: Request) {
+export async function GET() {
   try {
-    const prisma = getPrisma();
+    const session = await auth();
 
-    // ----------------------------------------------------
-    // 1. Extract unified auth cookie
-    // ----------------------------------------------------
-    const cookieHeader = req.headers.get("cookie") ?? "";
-    const token = cookieHeader
-      .split(";")
-      .map((c) => c.trim())
-      .find((c) => c.startsWith("auth_token="))
-      ?.split("=")[1];
-
-    if (!token) {
+    if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    // ----------------------------------------------------
-    // 2. Verify JWT using JOSE (unified auth backend)
-    // ----------------------------------------------------
-    let payload: any;
-    try {
-      const verified = await jwtVerify(
-        token,
-        new TextEncoder().encode(JWT_SECRET)
-      );
-      payload = verified.payload;
-    } catch (err) {
-      console.error("JWT VERIFY ERROR:", err);
-      return NextResponse.json(
-        { error: "Invalid or expired session" },
-        { status: 401 }
-      );
-    }
-
-    // ----------------------------------------------------
-    // 3. Enforce INVESTOR role (uppercase enum)
-    // ----------------------------------------------------
-    if (payload.role !== "INVESTOR") {
+    if (session.role !== "INVESTOR") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    // ----------------------------------------------------
-    // 4. Extract investorId from unified JWT payload
-    // ----------------------------------------------------
-    const investorId = payload.userId;
+    const prisma = await getPrisma();
 
-    // ----------------------------------------------------
-    // 5. Fetch investor profile
-    // ----------------------------------------------------
-    const investor = await prisma.investor.findUnique({
-      where: { id: investorId },
-    });
-
-    // ----------------------------------------------------
-    // 6. Fetch investor portfolio
-    // ----------------------------------------------------
-    const portfolio = await prisma.investorPortfolio.findFirst({
-      where: { investorId },
-    });
-
-    // ----------------------------------------------------
-    // 7. Fetch allocations + borrower + application info
-    // ----------------------------------------------------
-    const allocations = await prisma.investorAllocation.findMany({
-      where: { investorId },
-      include: {
-        application: {
-          include: {
-            borrower: true,
-          },
-        },
+    const investor = await prisma.investor.findFirst({
+      where: { userId: session.userId },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        createdAt: true,
+        investorPotentialScore: true,
+        investorPotentialBand: true,
       },
+    });
+
+    const privateHeaders = {
+      "Cache-Control": "private, no-store",
+    };
+
+    if (!investor) {
+      return NextResponse.json(
+        {
+          success: true,
+          onboardingRequired: true,
+          onboardingStatus: null,
+          accessRestricted: true,
+          investor: null,
+          summary: null,
+          investments: [],
+          commitments: [],
+          fundingRequests: [],
+          performanceSnapshots: [],
+          capitalFlows: [],
+        },
+        { headers: privateHeaders }
+      );
+    }
+
+    const investorId = investor.id;
+
+    const onboarding = await prisma.investorOnboarding.findFirst({
+      where: { investorId },
+      select: { status: true, createdAt: true },
       orderBy: { createdAt: "desc" },
     });
 
-    return NextResponse.json({
-      success: true,
-      investor,
-      portfolio,
-      allocations,
-    });
+    const onboardingStatus = onboarding?.status ?? null;
 
-  } catch (err) {
-    console.error("INVESTOR DASHBOARD ERROR:", err);
+    if (onboardingStatus !== "APPROVED") {
+      return NextResponse.json(
+        {
+          success: true,
+          onboardingRequired: onboardingStatus === null,
+          onboardingStatus,
+          accessRestricted: true,
+          investor,
+          summary: null,
+          investments: [],
+          commitments: [],
+          fundingRequests: [],
+          performanceSnapshots: [],
+          capitalFlows: [],
+        },
+        { headers: privateHeaders }
+      );
+    }
+
+    const [
+      investmentTotals,
+      commitmentTotals,
+      pendingFundingTotals,
+      investments,
+      commitments,
+      fundingRequests,
+      performanceSnapshots,
+      capitalFlows,
+    ] = await Promise.all([
+      prisma.investment.aggregate({
+        where: { investorId },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      prisma.commitment.aggregate({
+        where: { investorId },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      prisma.fundingRequest.aggregate({
+        where: { investorId, status: "PENDING" },
+        _sum: { amount: true },
+      }),
+      prisma.investment.findMany({
+        where: { investorId },
+        select: {
+          id: true,
+          dealId: true,
+          amount: true,
+          status: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+      }),
+      prisma.commitment.findMany({
+        where: { investorId },
+        select: {
+          id: true,
+          amount: true,
+          status: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+      }),
+      prisma.fundingRequest.findMany({
+        where: { investorId },
+        select: {
+          id: true,
+          amount: true,
+          type: true,
+          status: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+      }),
+      prisma.investorPerformanceSnapshot.findMany({
+        where: { investorId },
+        select: {
+          id: true,
+          createdAt: true,
+          metrics: true,
+          metadata: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 5,
+      }),
+      prisma.investorCapitalFlow.findMany({
+        where: { investorId },
+        select: {
+          id: true,
+          createdAt: true,
+          flowAmount: true,
+          flowType: true,
+          metadata: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+      }),
+    ]);
+
     return NextResponse.json(
-      { error: "Failed" },
+      {
+        success: true,
+        onboardingRequired: false,
+        onboardingStatus,
+        accessRestricted: false,
+        investor,
+        summary: {
+          investmentCount: investmentTotals._count._all,
+          totalInvested: investmentTotals._sum.amount ?? 0,
+          commitmentCount: commitmentTotals._count._all,
+          totalCommitted: commitmentTotals._sum.amount ?? 0,
+          pendingFunding: pendingFundingTotals._sum.amount ?? 0,
+        },
+        investments,
+        commitments,
+        fundingRequests,
+        performanceSnapshots,
+        capitalFlows,
+      },
+      { headers: privateHeaders }
+    );
+  } catch (error) {
+    console.error("INVESTOR DASHBOARD ERROR:", error);
+    return NextResponse.json(
+      { error: "Unable to load investor dashboard" },
       { status: 500 }
     );
   }

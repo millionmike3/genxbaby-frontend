@@ -1,128 +1,186 @@
-import { getPrisma } from "@/lib/db/prisma";
-import Link from "next/link";
+﻿import { redirect } from "next/navigation";
+import { getPrisma } from "@/lib/prisma";
+import { getSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-export default async function Step2Employment() {
-  const prisma = await getPrisma();
+const employmentTypes = [
+  "W2",
+  "SELF_EMPLOYED",
+  "CONTRACTOR",
+  "GIG_WORKER",
+  "MILITARY",
+  "RETIRED",
+  "UNEMPLOYED",
+];
 
-  // TODO: Replace with authenticated borrower userId
-  const userId = 0;
+const employmentStatuses = [
+  "CURRENT",
+  "FORMER",
+  "LEAVE_OF_ABSENCE",
+  "TERMINATED",
+];
+
+export default async function BorrowerApplicationStep2Page() {
+  const session = await getSession();
+
+  if (!session) redirect("/login");
+  if (session.role !== "BORROWER" || !session.borrowerId) {
+    redirect("/unauthorized");
+  }
+
+  const prisma = getPrisma();
+
+  const application = await prisma.application.findFirst({
+    where: { borrowerId: session.borrowerId },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!application) redirect("/borrower/application");
 
   const borrower = await prisma.borrower.findUnique({
-    where: { userId },
+    where: { id: session.borrowerId },
     include: {
-      employment: true,
+      borrowerEmployment: {
+        where: { applicationId: application.id },
+        orderBy: { createdAt: "asc" },
+      },
     },
   });
 
-  const employment = borrower?.employment ?? [];
+  if (!borrower) redirect("/borrower/application");
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-6 space-y-10">
-      {/* HEADER */}
-      <header>
-        <h1 className="text-2xl font-bold text-[#3CF46B]">
-          Step 2 — Employment
-        </h1>
-        <p className="text-slate-400 text-sm">
-          Tell us about your current and past employment.
+    <main className="mx-auto max-w-3xl space-y-6 p-6">
+      <div>
+        <p className="text-sm text-gray-500">Borrower application · Step 2</p>
+        <h1 className="mt-2 text-3xl font-bold">Employment information</h1>
+        <p className="mt-2 text-gray-600">
+          Provide your current or most recent employment information.
         </p>
-      </header>
+      </div>
 
-      {/* EXISTING EMPLOYMENT LIST */}
-      {employment.length > 0 && (
-        <section className="space-y-4">
-          <h2 className="text-lg font-semibold">Your Employment History</h2>
-
-          {employment.map((job) => (
-            <div
-              key={job.id}
-              className="bg-neutral-900 border border-neutral-700 rounded-xl p-4 space-y-2"
-            >
-              <p className="text-slate-100 text-sm">
-                <strong>Employer:</strong> {job.employerName}
+      {borrower.borrowerEmployment.length > 0 && (
+        <section className="space-y-3 rounded-xl border p-5">
+          <h2 className="text-lg font-semibold">Employment on file</h2>
+          {borrower.borrowerEmployment.map((job) => (
+            <div key={job.id} className="border-b pb-3 last:border-0">
+              <p className="font-medium">{job.employerName}</p>
+              <p className="text-sm text-gray-600">
+                {job.title || "Title not provided"} · {job.employmentType}
               </p>
-              <p className="text-slate-300 text-sm">
-                <strong>Position:</strong> {job.position}
-              </p>
-              <p className="text-slate-300 text-sm">
-                <strong>Start:</strong>{" "}
-                {new Date(job.startDate).toLocaleDateString()}
-              </p>
-              <p className="text-slate-300 text-sm">
-                <strong>End:</strong>{" "}
+              <p className="text-sm text-gray-600">
+                {job.employmentStatus}
+                {job.startDate
+                  ? ` · Started ${job.startDate.toLocaleDateString("en-US")}`
+                  : ""}
                 {job.endDate
-                  ? new Date(job.endDate).toLocaleDateString()
-                  : "Present"}
+                  ? ` · Ended ${job.endDate.toLocaleDateString("en-US")}`
+                  : ""}
               </p>
             </div>
           ))}
         </section>
       )}
 
-      {/* ADD EMPLOYMENT FORM */}
-      <section className="bg-neutral-900 border border-neutral-700 rounded-xl p-6 space-y-6">
-        <h2 className="text-xl font-semibold mb-3">Add Employment</h2>
-
-        <form
-          action="/api/borrower/application/step-2"
-          method="POST"
-          className="space-y-6"
-        >
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">Employer Name</label>
-            <input
-              type="text"
-              name="employerName"
-              required
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            />
-          </div>
-
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">Position</label>
-            <input
-              type="text"
-              name="position"
-              required
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            />
-          </div>
-
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">Start Date</label>
-            <input
-              type="date"
-              name="startDate"
-              required
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            />
-          </div>
-
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">
-              End Date (optional)
-            </label>
-            <input
-              type="date"
-              name="endDate"
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            />
-          </div>
-
-          <button className="px-6 py-3 bg-[#3CF46B] text-black font-semibold rounded-lg hover:bg-[#32d05f] transition">
-            Save & Continue
-          </button>
-        </form>
-      </section>
-
-      <Link
-        href="/borrower/application"
-        className="inline-block px-4 py-2 bg-neutral-700 rounded-md text-sm hover:bg-neutral-600 transition"
+      <form
+        action="/api/borrower/application/step-2"
+        method="POST"
+        className="space-y-5 rounded-xl border p-6"
       >
-        Back to Steps
-      </Link>
+        <div>
+          <label htmlFor="employerName" className="mb-1 block font-medium">
+            Employer name
+          </label>
+          <input
+            id="employerName"
+            name="employerName"
+            required
+            className="w-full rounded-lg border p-3"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="title" className="mb-1 block font-medium">
+            Job title
+          </label>
+          <input
+            id="title"
+            name="title"
+            className="w-full rounded-lg border p-3"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="employmentType" className="mb-1 block font-medium">
+            Employment type
+          </label>
+          <select
+            id="employmentType"
+            name="employmentType"
+            required
+            defaultValue="W2"
+            className="w-full rounded-lg border p-3"
+          >
+            {employmentTypes.map((type) => (
+              <option key={type} value={type}>
+                {type.replaceAll("_", " ")}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="employmentStatus" className="mb-1 block font-medium">
+            Employment status
+          </label>
+          <select
+            id="employmentStatus"
+            name="employmentStatus"
+            required
+            defaultValue="CURRENT"
+            className="w-full rounded-lg border p-3"
+          >
+            {employmentStatuses.map((status) => (
+              <option key={status} value={status}>
+                {status.replaceAll("_", " ")}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="startDate" className="mb-1 block font-medium">
+            Start date
+          </label>
+          <input
+            id="startDate"
+            name="startDate"
+            type="date"
+            required
+            className="w-full rounded-lg border p-3"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="endDate" className="mb-1 block font-medium">
+            End date (if applicable)
+          </label>
+          <input
+            id="endDate"
+            name="endDate"
+            type="date"
+            className="w-full rounded-lg border p-3"
+          />
+        </div>
+
+        <button
+          type="submit"
+          className="w-full rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white"
+        >
+          Save and continue
+        </button>
+      </form>
     </main>
   );
 }

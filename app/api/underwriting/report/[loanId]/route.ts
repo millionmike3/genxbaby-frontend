@@ -4,13 +4,13 @@ import { NextResponse } from "next/server";
 
 export async function GET(
   _req: Request,
-  { params }: { params: { loanId: string } }
+  { params }: { params: Promise<{ loanId: string }> }
 ) {
   try {
     // Load Prisma at runtime (server-only)
     const { prisma } = await import("@/lib/prisma");
 
-    const loanId = Number(params.loanId);
+    const loanId = Number((await params).loanId);
 
     const decision = await prisma.underwritingDecision.findFirst({
       where: { loanId },

@@ -3,10 +3,7 @@ import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(
-  req: Request,
-  { params }: { params: { applicationId: string } }
-) {
+export async function POST(req: Request) {
   const body = await req.json();
   const { docId, reason, approve } = body;
 

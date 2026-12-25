@@ -1,101 +1,105 @@
-import { auth } from "@/lib/auth";
-import { getPrisma } from "@/lib/db/prisma";
+﻿import { auth } from "@/lib/auth";
+import { getPrisma } from "@/lib/prisma";
+import { redirect } from "next/navigation";
 
 export default async function InvestorScenariosPage() {
-  // 🔐 Read verified session from auth_token
   const session = await auth();
-  if (!session?.user) {
-    throw new Error("Not authenticated");
-  }
+  if (!session || session.role !== "INVESTOR" || !session.userId) redirect("/login");
 
   const prisma = await getPrisma();
-
-  const risk = await prisma.investorRiskScore.findFirst({
-    where: { investorId: session.user.id },
+  const investor = await prisma.investor.findFirst({
+    where: { userId: session.userId },
+    select: { id: true },
   });
 
-  const equity = await prisma.investorEquitySnapshot.findFirst({
-    where: { investorId: session.user.id },
+  if (!investor) redirect("/login");
+
+  const onboarding = await prisma.investorOnboarding.findFirst({
+    where: { investorId: investor.id },
     orderBy: { createdAt: "desc" },
+    select: { status: true },
   });
 
-  const baseEquity = equity?.totalEquity ?? 0;
-  const riskScore = risk?.score ?? 0.5;
+  if (onboarding?.status !== "APPROVED") {
+    return <main className="p-8 text-white"><h1 className="text-4xl font-bold">Scenario Analysis</h1><p className="mt-3 text-slate-400">Available after investor onboarding approval.</p></main>;
+  }
+
+  const [investments, risk] = await Promise.all([
+    prisma.investment.findMany({
+      where: { investorId: investor.id },
+      select: { amount: true },
+    }),
+    prisma.investorRiskScore.findFirst({
+      where: { investorId: investor.id },
+      select: { score: true },
+    }),
+  ]);
+
+  const principal = investments.reduce((sum, item) => sum + item.amount, 0);
+  const rawRisk = risk?.score;
+  const riskFactor =
+    typeof rawRisk === "number" && Number.isFinite(rawRisk) && rawRisk >= 0 && rawRisk <= 1
+      ? rawRisk
+      : null;
 
   const scenarios = [
-    {
-      name: "Rate Shock",
-      description: "Rapid interest rate increase impacting credit and real estate exposures.",
-      impactPct: -0.15 * riskScore,
-    },
-    {
-      name: "Recession",
-      description: "Broad economic slowdown with earnings compression and spread widening.",
-      impactPct: -0.25 * riskScore,
-    },
-    {
-      name: "Liquidity Crunch",
-      description: "Market liquidity dries up, widening bid‑ask spreads and slowing exits.",
-      impactPct: -0.2 * riskScore,
-    },
-    {
-      name: "Bull Market",
-      description: "Risk assets rally, spreads tighten, and valuations expand.",
-      impactPct: 0.18 * (1 - riskScore),
-    },
+    { name: "Rate Shock", description: "Illustrative adverse sensitivity assumption.", impact: -0.15 },
+    { name: "Recession", description: "Illustrative adverse sensitivity assumption.", impact: -0.25 },
+    { name: "Liquidity Crunch", description: "Illustrative adverse sensitivity assumption.", impact: -0.20 },
+    { name: "Positive Market", description: "Illustrative favorable sensitivity assumption.", impact: 0.18 },
   ];
 
   return (
-    <div className="space-y-10">
-      <div>
-        <h1 className="text-4xl font-bold mb-4">Scenario Analysis</h1>
-        <p className="text-slate-300 text-lg">
-          Hypothetical portfolio impacts under different market scenarios.
+    <main className="space-y-8 p-8 text-white">
+      <header>
+        <h1 className="text-4xl font-bold">Scenario Analysis</h1>
+        <p className="mt-2 text-lg text-slate-300">
+          Hypothetical sensitivity illustrations based on recorded invested principal.
         </p>
-      </div>
+      </header>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {scenarios.map((s) => {
-          const projectedEquity = baseEquity * (1 + s.impactPct);
+      <section className="rounded-xl border border-slate-700 bg-slate-800/60 p-6">
+        <p className="text-sm text-slate-400">Recorded invested principal</p>
+        <p className="mt-2 text-3xl font-semibold">
+          {principal.toLocaleString("en-US", { style: "currency", currency: "USD" })}
+        </p>
+        <p className="mt-2 text-xs text-slate-500">
+          Principal is not current equity or market value.
+        </p>
+      </section>
+
+      {riskFactor === null && (
+        <p className="text-sm text-amber-300">
+          No normalized 0–1 risk score is available. Scenarios below use fixed illustrative assumptions and are not risk-adjusted.
+        </p>
+      )}
+
+      <section className="grid grid-cols-1 gap-6 md:grid-cols-2">
+        {scenarios.map((scenario) => {
+          const impact = riskFactor === null
+            ? scenario.impact
+            : scenario.impact * (scenario.impact < 0 ? riskFactor : 1 - riskFactor);
+          const projected = principal * (1 + impact);
 
           return (
-            <div
-              key={s.name}
-              className="bg-slate-800/60 p-6 rounded-xl border border-slate-700 space-y-3"
-            >
-              <h2 className="text-xl font-semibold">{s.name}</h2>
-              <p className="text-slate-300 text-sm">{s.description}</p>
-
-              <div className="flex flex-col gap-1 text-sm text-slate-300">
-                <p>
-                  <strong>Estimated Impact:</strong>{" "}
-                  {(s.impactPct * 100).toFixed(1)}%
-                </p>
-                <p>
-                  <strong>Current Equity:</strong>{" "}
-                  {baseEquity
-                    ? `$${baseEquity.toLocaleString()}`
-                    : "—"}
-                </p>
-                <p>
-                  <strong>Projected Equity:</strong>{" "}
-                  {baseEquity
-                    ? `$${projectedEquity.toLocaleString()}`
-                    : "—"}
-                </p>
-              </div>
-            </div>
+            <article key={scenario.name} className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/60 p-6">
+              <h2 className="text-xl font-semibold">{scenario.name}</h2>
+              <p className="text-sm text-slate-300">{scenario.description}</p>
+              <p className="text-sm text-slate-300">
+                <strong>Illustrative impact:</strong> {(impact * 100).toFixed(1)}%
+              </p>
+              <p className="text-sm text-slate-300">
+                <strong>Illustrative principal equivalent:</strong>{" "}
+                {projected.toLocaleString("en-US", { style: "currency", currency: "USD" })}
+              </p>
+            </article>
           );
         })}
-      </div>
+      </section>
 
-      <div className="bg-slate-800/60 p-6 rounded-xl border border-slate-700 text-sm text-slate-400">
-        <p>
-          These scenarios are illustrative and based on your current risk score
-          and equity profile. They are not guarantees, but help you understand
-          how sensitive your portfolio may be to different market environments.
-        </p>
-      </div>
-    </div>
+      <p className="rounded-xl border border-slate-700 bg-slate-800/60 p-6 text-sm text-slate-400">
+        These are hypothetical calculations using assumed percentage changes. They are not forecasts, valuations, investment advice, or guarantees of actual portfolio performance.
+      </p>
+    </main>
   );
 }

@@ -1,57 +1,79 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { getPrisma } from "@/lib/db/prisma";
+import { auth } from "@/lib/auth";
 
 export async function POST(req: Request) {
-  const prisma = await getPrisma();
+  const session = await auth();
 
-  const userId = 0;
-
-  const borrower = await prisma.borrower.findFirst({
-    where: { userId },
-    include: {
-      MortgageAsset: true,
-    },
-  });
-
-  const mortgage = borrower?.MortgageAsset?.[0];
-
-  if (!borrower || !mortgage) {
-    return NextResponse.redirect("/borrower/application");
+  if (!session || session.role !== "BORROWER" || !session.borrowerId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const mortgageId = mortgage.id;
+  const data = await req.formData();
+  const applicationId = String(data.get("applicationId") ?? "");
 
-  // Lock the application (MortgageAsset)
-  await prisma.MortgageAsset.update({
-    where: { id: mortgageId },
-    data: {
-      status: "SUBMITTED",
-      submittedAt: new Date(),
+  if (!applicationId) {
+    return NextResponse.json(
+      { error: "Application ID is required." },
+      { status: 400 }
+    );
+  }
+
+  const prisma = await getPrisma();
+
+  const application = await prisma.application.findFirst({
+    where: {
+      id: applicationId,
+      borrowerId: session.borrowerId,
     },
+    select: { id: true, status: true },
   });
 
-  // Trigger underwriting (UnderwritingEvent)
-  await prisma.underwritingEvent.create({
-    data: {
-      underwritingCaseId: mortgage.underwritingCaseId ?? null,
-      eventType: "APPLICATION_SUBMITTED",
-      payload: {
-        mortgageId,
-        borrowerId: borrower.id,
+  if (!application) {
+    return NextResponse.json(
+      { error: "Application not found." },
+      { status: 404 }
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.application.update({
+      where: { id: application.id },
+      data: {
+        status: "SUBMITTED",
+        milestone: "Application Submitted",
       },
-    },
-  });
+    });
 
-  // Trigger fraud/behavior scoring
-  await prisma.fraudEvent.create({
-    data: {
-      borrowerId: borrower.id,
-      eventType: "APPLICATION_SUBMITTED",
-      metadata: {
-        mortgageId,
+    await tx.fraudEvent.create({
+      data: {
+        userId: session.userId,
+        applicationId: application.id,
+        eventType: "APPLICATION_SUBMITTED",
+        metadata: {
+          applicationId: application.id,
+        },
       },
-    },
+    });
+
+    const underwritingCase = await tx.underwritingCase.findUnique({
+      where: { applicationId: application.id },
+      select: { id: true },
+    });
+
+    if (underwritingCase) {
+      await tx.underwritingEvent.create({
+        data: {
+          underwritingCaseId: underwritingCase.id,
+          eventType: "APPLICATION_SUBMITTED",
+          payload: {
+            applicationId: application.id,
+            borrowerId: session.borrowerId,
+          },
+        },
+      });
+    }
   });
 
-  return NextResponse.redirect("/borrower");
+  return NextResponse.redirect(new URL("/borrower", req.url));
 }

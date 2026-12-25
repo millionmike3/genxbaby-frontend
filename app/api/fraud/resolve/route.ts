@@ -3,8 +3,7 @@ import { jwtVerify } from "jose";
 import { logAudit } from "@/lib/logAudit";
 
 export async function POST(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  request: NextRequest
 ) {
   try {
     // ---------------------------------------------

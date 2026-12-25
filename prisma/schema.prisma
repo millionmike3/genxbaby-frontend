@@ -229,6 +229,7 @@ model User {
   managedStaff StaffProfile[] @relation("StaffManager")
 
   assignedTasks Task[] @relation("TaskAssignee")
+  assignedUnderwritingApplications Application[] @relation("ApplicationUnderwriter")
 }
 
 // ------------------------------------------------------------
@@ -478,6 +479,8 @@ model Application {
 
   borrowerId String?
   borrower   Borrower? @relation(fields: [borrowerId], references: [id])
+  underwriterId Int?
+  underwriter   User? @relation("ApplicationUnderwriter", fields: [underwriterId], references: [id])
 
   // Core mortgage / loan fields (1003)
   loanAmount      Int? // or Float? if you prefer
@@ -621,6 +624,7 @@ model Application {
   borrowerTimeline         BorrowerTimeline[]
   borrowerMessages         BorrowerMessage[]
   borrowerAgentAssignments BorrowerAgentAssignment[]
+  @@index([underwriterId])
 }
 
 // ------------------------------------------------------------
@@ -3474,7 +3478,7 @@ model BorrowerDeclarations {
   coMakerEndorser       Boolean?
   ownershipInterest     Boolean?
   outstandingLiens      Boolean?
-  citizenshipStatus     String? // US Citizen, Permanent Resident, Non‑Resident
+  citizenshipStatus     String? // US Citizen, Permanent Resident, Non-Resident
   militaryService       Boolean?
 
   createdAt DateTime @default(now())
@@ -3642,6 +3646,7 @@ model Owner {
 
   properties     Property[]
   mortgageAssets MortgageAsset[]
+  
 }
 
 model Tenant {
@@ -4386,4 +4391,3 @@ model BorrowerAgentAssignment {
   @@index([agentKey])
   @@index([active])
 }
-

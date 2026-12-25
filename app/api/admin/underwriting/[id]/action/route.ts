@@ -1,79 +1,142 @@
+
 import { NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
 import { jwtVerify } from "jose";
 
-const JWT_SECRET = process.env.JWT_SECRET!;
+const JWT_SECRET = process.env.JWT_SECRET;
+
+type UnderwritingAction = "approve" | "decline" | "request_docs";
+
+const REQUIRED_DOCUMENTS = [
+  "Government ID",
+  "Paystubs (30 days)",
+  "Bank Statements (60 days)",
+  "W-2 / 1099",
+  "Utility Bill",
+];
 
 export async function POST(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const applicationId = params.id;
-    const prisma = getPrisma();
+    /* ============================
+       Route Parameters
+    ============================ */
+    const { id: applicationId } = await params;
 
-    // ----------------------------------------------------
-    // 1. Extract unified auth cookie
-    // ----------------------------------------------------
-    const cookieHeader = req.headers.get("cookie") ?? "";
-    const token = cookieHeader
-      .split(";")
-      .map((c) => c.trim())
-      .find((c) => c.startsWith("auth_token="))
-      ?.split("=")[1];
-
-    if (!token) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!applicationId) {
+      return NextResponse.json(
+        { error: "Application ID is required" },
+        { status: 400 }
+      );
     }
 
-    // ----------------------------------------------------
-    // 2. Verify JWT using JOSE (unified auth backend)
-    // ----------------------------------------------------
+    /* ============================
+       Authentication
+    ============================ */
+    if (!JWT_SECRET || JWT_SECRET.length < 32) {
+      console.error("JWT_SECRET is missing or invalid");
+      return NextResponse.json(
+        { error: "Authentication service unavailable" },
+        { status: 503 }
+      );
+    }
+
+    const cookieHeader = req.headers.get("cookie") ?? "";
+
+    const token = cookieHeader
+      .split(";")
+      .map((cookie) => cookie.trim())
+      .find((cookie) => cookie.startsWith("auth_token="))
+      ?.slice("auth_token=".length);
+
+    if (!token) {
+      return NextResponse.json(
+        { error: "Unauthorized" },
+        { status: 401 }
+      );
+    }
+
     let payload: any;
+
     try {
       const verified = await jwtVerify(
         token,
         new TextEncoder().encode(JWT_SECRET)
       );
+
       payload = verified.payload;
-    } catch (err) {
-      console.error("JWT VERIFY ERROR:", err);
+    } catch {
       return NextResponse.json(
         { error: "Invalid or expired session" },
         { status: 401 }
       );
     }
 
-    // ----------------------------------------------------
-    // 3. Enforce ADMIN role (uppercase enum)
-    // ----------------------------------------------------
     if (payload.role !== "ADMIN") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      return NextResponse.json(
+        { error: "Forbidden" },
+        { status: 403 }
+      );
     }
 
-    // ----------------------------------------------------
-    // 4. Extract adminId from unified JWT payload
-    // ----------------------------------------------------
-    const adminId = payload.userId; // correct field from unified auth backend
+    const adminId = payload.userId;
 
-    // ----------------------------------------------------
-    // 5. Parse body
-    // ----------------------------------------------------
-    const body = await req.json();
-    const action = body.action as "approve" | "decline" | "request_docs";
-
-    if (!action) {
+    if (!Number.isInteger(adminId) || adminId <= 0) {
       return NextResponse.json(
-        { error: "Missing action: approve | decline | request_docs" },
+        { error: "Invalid administrator identity" },
+        { status: 401 }
+      );
+    }
+
+    /* ============================
+       Parse and Validate Action
+    ============================ */
+    let body: any;
+
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON request body" },
         { status: 400 }
       );
     }
 
-    // ----------------------------------------------------
-    // 6. Fetch application
-    // ----------------------------------------------------
+    const action = body.action as UnderwritingAction;
+
+    if (
+      !["approve", "decline", "request_docs"].includes(action)
+    ) {
+      return NextResponse.json(
+        { error: "Invalid action: approve | decline | request_docs" },
+        { status: 400 }
+      );
+    }
+
+    if (
+      body.notes !== undefined &&
+      body.notes !== null &&
+      typeof body.notes !== "string"
+    ) {
+      return NextResponse.json(
+        { error: "Notes must be a string" },
+        { status: 400 }
+      );
+    }
+
+    const notes =
+      typeof body.notes === "string" ? body.notes : null;
+
+    /* ============================
+       Fetch Application
+    ============================ */
+    const prisma = getPrisma();
+
     const application = await prisma.application.findUnique({
       where: { id: applicationId },
+      select: { id: true },
     });
 
     if (!application) {
@@ -83,95 +146,74 @@ export async function POST(
       );
     }
 
-    // ----------------------------------------------------
-    // 7. Handle actions
-    // ----------------------------------------------------
+    /* ============================
+       Determine Action
+    ============================ */
+    let newStatus: string;
+    let auditAction: string;
+    let successMessage: string;
 
-    if (action === "approve") {
-      await prisma.application.update({
-        where: { id: applicationId },
-        data: {
-          status: "Approved",
-        },
-      });
+    switch (action) {
+      case "approve":
+        newStatus = "Approved";
+        auditAction = "Approved";
+        successMessage = "Application approved";
+        break;
 
-      await prisma.underwritingAudit.create({
-        data: {
-          applicationId,
-          adminId,
-          action: "Approved",
-          notes: body.notes ?? null,
-        },
-      });
+      case "decline":
+        newStatus = "Declined";
+        auditAction = "Declined";
+        successMessage = "Application declined";
+        break;
 
-      return NextResponse.json({
-        success: true,
-        message: "Application approved",
-      });
+      case "request_docs":
+        newStatus = "Docs Required";
+        auditAction = "Requested Documents";
+        successMessage = "Documents requested";
+        break;
     }
 
-    if (action === "decline") {
-      await prisma.application.update({
+    /* ============================
+       Update + Audit Atomically
+    ============================ */
+    await prisma.$transaction([
+      prisma.application.update({
         where: { id: applicationId },
         data: {
-          status: "Declined",
+          status: newStatus,
         },
-      });
+      }),
 
-      await prisma.underwritingAudit.create({
+      prisma.auditLog.create({
         data: {
-          applicationId,
+          action: auditAction,
+          actor: "ADMIN",
+          target: applicationId,
+          details: notes,
           adminId,
-          action: "Declined",
-          notes: body.notes ?? null,
+          metadata: {
+            applicationId,
+            underwritingAction: action,
+          },
         },
-      });
+      }),
+    ]);
 
-      return NextResponse.json({
-        success: true,
-        message: "Application declined",
-      });
-    }
-
-    if (action === "request_docs") {
-      await prisma.application.update({
-        where: { id: applicationId },
-        data: {
-          status: "Docs Required",
-        },
-      });
-
-      await prisma.underwritingAudit.create({
-        data: {
-          applicationId,
-          adminId,
-          action: "Requested Documents",
-          notes: body.notes ?? null,
-        },
-      });
-
-      return NextResponse.json({
-        success: true,
-        message: "Documents requested",
-        required: [
-          "Government ID",
-          "Paystubs (30 days)",
-          "Bank Statements (60 days)",
-          "W‑2 / 1099",
-          "Utility Bill",
-        ],
-      });
-    }
+    /* ============================
+       Response
+    ============================ */
+    return NextResponse.json({
+      success: true,
+      message: successMessage,
+      ...(action === "request_docs"
+        ? { required: REQUIRED_DOCUMENTS }
+        : {}),
+    });
+  } catch (error) {
+    console.error("UNDERWRITING ACTION ERROR:", error);
 
     return NextResponse.json(
-      { error: "Invalid action" },
-      { status: 400 }
-    );
-
-  } catch (err) {
-    console.error("UNDERWRITING ACTION ERROR:", err);
-    return NextResponse.json(
-      { error: "Failed" },
+      { error: "Failed to process underwriting action" },
       { status: 500 }
     );
   }

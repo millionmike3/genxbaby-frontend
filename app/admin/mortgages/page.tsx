@@ -1,83 +1,117 @@
-
-import { requireRole } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+﻿import { requireRole } from "@/lib/auth";
+import { getPrisma } from "@/lib/prisma";
 import Link from "next/link";
+
 export const dynamic = "force-dynamic";
+
+function money(value: number | null | undefined) {
+  return value == null ? "—" : `$${value.toLocaleString()}`;
+}
 
 export default async function MortgageAdminPage() {
   await requireRole(["ADMIN"]);
+  const prisma = await getPrisma();
 
-  const mortgages = await prisma.MortgageAsset.findMany({
+  const applications = await prisma.application.findMany({
     orderBy: { createdAt: "desc" },
+    take: 100,
     include: {
-      borrower: true,
-      
+      borrower: {
+        select: { firstName: true, lastName: true, email: true },
+      },
+      underwriting: true,
     },
   });
 
   return (
-    <main className="min-h-screen bg-slate-900 text-white px-10 py-16 space-y-10">
-      <h1 className="text-4xl font-bold text-[#3CF46B]">Mortgage Pipeline</h1>
+    <main className="min-h-screen bg-slate-950 text-white px-6 md:px-10 py-10 space-y-8">
+      <header>
+        <h1 className="text-3xl font-bold text-emerald-400">Mortgage Pipeline</h1>
+        <p className="text-sm text-slate-400 mt-2">
+          Mortgage applications, recorded underwriting information, and current workflow status.
+        </p>
+      </header>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-        {mortgages.map((loan) => (
-          <Link
-            key={loan.id}
-            href={`/admin/mortgages/${loan.id}`}
-            className="border border-neutral-700 bg-neutral-800/40 rounded-xl p-6 hover:border-[#3CF46B] transition"
-          >
-            <h2 className="text-xl font-semibold">
-              {loan.borrower.fullName}
-            </h2>
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+          <p className="text-sm text-slate-400">Applications Loaded</p>
+          <p className="text-2xl font-semibold">{applications.length}</p>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+          <p className="text-sm text-slate-400">With Underwriting Records</p>
+          <p className="text-2xl font-semibold">
+            {applications.filter((item) => item.underwriting).length}
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+          <p className="text-sm text-slate-400">Awaiting Recorded Decision</p>
+          <p className="text-2xl font-semibold">
+            {applications.filter((item) => !item.underwriting?.decision).length}
+          </p>
+        </div>
+      </section>
 
-            <p className="text-sm text-neutral-400">
-              {loan.property.address}
-            </p>
+      <section className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-slate-800 text-slate-400">
+            <tr>
+              <th className="p-4">Borrower</th>
+              <th className="p-4">Application</th>
+              <th className="p-4">Loan Amount</th>
+              <th className="p-4">Stage</th>
+              <th className="p-4">Status</th>
+              <th className="p-4">Recorded Decision</th>
+              <th className="p-4">Review</th>
+            </tr>
+          </thead>
+          <tbody>
+            {applications.map((application) => {
+              const borrowerName = [
+                application.borrower?.firstName,
+                application.borrower?.lastName,
+              ].filter(Boolean).join(" ") || application.borrower?.email || "Unlinked borrower";
 
-            <div className="mt-4 space-y-1 text-sm">
-              <p>
-                Status:{" "}
-                <span className="text-[#3CF46B] font-bold">
-                  {loan.status}
-                </span>
-              </p>
-
-              <p>
-                Loan Amount: $
-                {loan.pricing?.loanAmount ?? loan.loanAmount ?? "—"}
-              </p>
-
-              <p>
-                Pricing:{" "}
-                {loan.pricing
-                  ? `${loan.pricing.adjustedRate}%`
-                  : "Not priced"}
-              </p>
-
-              <p>
-                Fraud:{" "}
-                {loan.fraud
-                  ? `Score ${loan.fraud.riskScore}`
-                  : "Not scanned"}
-              </p>
-
-              <p>
-                UW:{" "}
-                {loan.underwriting
-                  ? loan.underwriting.decision
-                  : "Not underwritten"}
-              </p>
-
-              <p>
-                Conditions:{" "}
-                {loan.conditions.length > 0
-                  ? `${loan.conditions.length} open`
-                  : "None"}
-              </p>
-            </div>
-          </Link>
-        ))}
-      </div>
+              return (
+                <tr key={application.id} className="border-b border-slate-800/70">
+                  <td className="p-4">
+                    <div>{borrowerName}</div>
+                    <div className="text-xs text-slate-500">
+                      {application.borrower?.email ?? ""}
+                    </div>
+                  </td>
+                  <td className="p-4">
+                    <div className="font-mono text-xs">{application.id}</div>
+                    <div className="text-xs text-slate-400">
+                      {application.propertyAddress ?? "Property not listed"}
+                    </div>
+                  </td>
+                  <td className="p-4">{money(application.loanAmount)}</td>
+                  <td className="p-4">{application.stage}</td>
+                  <td className="p-4">{application.status}</td>
+                  <td className="p-4">
+                    {application.underwriting?.decision ?? "Not recorded"}
+                  </td>
+                  <td className="p-4">
+                    <Link
+                      href={`/admin/mortgages/${application.id}`}
+                      className="text-emerald-400 hover:underline"
+                    >
+                      Review
+                    </Link>
+                  </td>
+                </tr>
+              );
+            })}
+            {applications.length === 0 && (
+              <tr>
+                <td colSpan={7} className="p-6 text-slate-400">
+                  No mortgage applications found.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </section>
     </main>
   );
 }

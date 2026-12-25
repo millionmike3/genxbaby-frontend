@@ -1,157 +1,223 @@
-import { getPrisma } from "@/lib/db/prisma";
+﻿import { redirect } from "next/navigation";
 import Link from "next/link";
+import { getPrisma } from "@/lib/prisma";
+import { getSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-export default async function AffordabilityCalculatorPage() {
-  const prisma = await getPrisma();
+export default async function AffordabilityPage() {
+  const session = await getSession();
 
-  // TODO: Replace with authenticated borrower userId
-  const userId = 0;
+  if (!session) redirect("/login");
+  if (session.role !== "BORROWER" || !session.borrowerId) {
+    redirect("/unauthorized");
+  }
 
-  const borrower = await prisma.borrower.findFirst({
-    where: { userId },
+  const prisma = getPrisma();
+
+  const application = await prisma.application.findFirst({
+    where: { borrowerId: session.borrowerId },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!application) redirect("/borrower/application");
+
+  const borrower = await prisma.borrower.findUnique({
+    where: { id: session.borrowerId },
     include: {
-      income: true,
-      assets: true,
+      borrowerIncome: {
+        where: { applicationId: application.id },
+      },
+      borrowerAssets: {
+        where: { applicationId: application.id },
+      },
     },
   });
 
-  const totalMonthlyIncome =
-    borrower?.income.reduce((acc, i) => acc + i.monthlyAmount, 0) ?? 0;
+  if (!borrower) redirect("/borrower/application");
 
-  const totalAssets =
-    borrower?.assets.reduce((acc, a) => acc + a.amount, 0) ?? 0;
+  const monthlyIncome = borrower.borrowerIncome.reduce((total, item) => {
+    const componentTotal =
+      (item.w2IncomeMonthly ?? 0) +
+      (item.contractorIncomeMonthly ?? 0) +
+      (item.selfEmploymentIncomeMonthly ?? 0) +
+      (item.otherIncomeMonthly ?? 0);
+
+    return total + (item.totalIncomeMonthly ?? componentTotal);
+  }, 0);
+
+  const totalAssets = borrower.borrowerAssets.reduce((total, item) => {
+    const componentTotal =
+      (item.checkingBalance ?? 0) +
+      (item.savingsBalance ?? 0) +
+      (item.cashOnHand ?? 0) +
+      (item.retirementBalance ?? 0) +
+      (item.investmentBalance ?? 0) +
+      (item.otherAssets ?? 0);
+
+    return total + (item.totalAssets ?? componentTotal);
+  }, 0);
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-6 space-y-12">
-      {/* HEADER */}
-      <header>
-        <h1 className="text-3xl font-bold text-[#3CF46B] mb-2">
-          Home Affordability Calculator
-        </h1>
-        <p className="text-sm text-slate-400">
-          Calculate how much home you can afford based on your income, assets,
-          and loan type.
+    <main className="mx-auto max-w-4xl space-y-6 p-6">
+      <div>
+        <Link href="/borrower/dashboard" className="text-sm text-blue-600">
+          Back to dashboard
+        </Link>
+        <h1 className="mt-3 text-3xl font-bold">Affordability Calculator</h1>
+        <p className="mt-2 text-gray-600">
+          Estimate a potential mortgage amount using your submitted financial
+          information. This is an estimate, not a loan approval.
         </p>
-      </header>
+      </div>
 
-      {/* SUMMARY */}
-      <section className="bg-neutral-900 border border-neutral-700 rounded-xl p-6 space-y-3">
-        <h2 className="text-xl font-semibold mb-3">Your Financial Snapshot</h2>
-        <p className="text-slate-300 text-sm">
-          <strong>Total Monthly Income:</strong>{" "}
-          ${totalMonthlyIncome.toLocaleString()}
-        </p>
-        <p className="text-slate-300 text-sm">
-          <strong>Total Assets:</strong> ${totalAssets.toLocaleString()}
-        </p>
+      <section className="grid gap-4 rounded-xl border p-5 sm:grid-cols-2">
+        <div>
+          <p className="text-sm text-gray-500">Monthly income on file</p>
+          <p className="text-2xl font-semibold">
+            {monthlyIncome.toLocaleString("en-US", {
+              style: "currency",
+              currency: "USD",
+              maximumFractionDigits: 0,
+            })}
+          </p>
+        </div>
+        <div>
+          <p className="text-sm text-gray-500">Assets on file</p>
+          <p className="text-2xl font-semibold">
+            {totalAssets.toLocaleString("en-US", {
+              style: "currency",
+              currency: "USD",
+              maximumFractionDigits: 0,
+            })}
+          </p>
+        </div>
       </section>
 
-      {/* CALCULATOR FORM */}
-      <section className="bg-neutral-900 border border-neutral-700 rounded-xl p-6 space-y-6">
-        <h2 className="text-xl font-semibold mb-3">Affordability Inputs</h2>
-        <form
-          action="/api/affordability/calc"
-          method="POST"
-          className="space-y-6"
-        >
-          {/* Loan Type */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">Loan Type</label>
-            <select
-              name="loanType"
-              required
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            >
-              <option value="CONVENTIONAL">Conventional</option>
-              <option value="FHA">FHA</option>
-              <option value="VA">VA</option>
-              <option value="NONQM">Non‑QM</option>
-            </select>
-          </div>
-
-          {/* Interest Rate */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">
-              Interest Rate (%)
-            </label>
-            <input
-              type="number"
-              name="rate"
-              step="0.01"
-              required
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-              placeholder="Enter interest rate"
-            />
-          </div>
-
-          {/* Down Payment */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">Down Payment</label>
-            <input
-              type="number"
-              name="downPayment"
-              min={0}
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-              placeholder="Enter down payment"
-            />
-          </div>
-
-          {/* Taxes */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">
-              Annual Property Taxes
-            </label>
-            <input
-              type="number"
-              name="taxes"
-              min={0}
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-              placeholder="Enter annual taxes"
-            />
-          </div>
-
-          {/* Insurance */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">
-              Annual Insurance
-            </label>
-            <input
-              type="number"
-              name="insurance"
-              min={0}
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-              placeholder="Enter annual insurance"
-            />
-          </div>
-
-          {/* HOA */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">
-              Monthly HOA (optional)
-            </label>
-            <input
-              type="number"
-              name="hoa"
-              min={0}
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-              placeholder="Enter HOA"
-            />
-          </div>
-
-          <button className="px-6 py-3 bg-[#3CF46B] text-black font-semibold rounded-lg hover:bg-[#32d05f] transition">
-            Calculate Affordability
-          </button>
-        </form>
-      </section>
-
-      <Link
-        href="/borrower"
-        className="inline-block px-4 py-2 bg-neutral-700 rounded-md text-sm hover:bg-neutral-600 transition"
+      <form
+        action="/api/affordability/calc"
+        method="POST"
+        className="space-y-5 rounded-xl border p-6"
       >
-        Back to Dashboard
-      </Link>
+        <div>
+          <label htmlFor="loanType" className="mb-1 block font-medium">
+            Loan program
+          </label>
+          <select
+            id="loanType"
+            name="loanType"
+            defaultValue="CONVENTIONAL"
+            className="w-full rounded-lg border p-3"
+          >
+            <option value="CONVENTIONAL">Conventional</option>
+            <option value="FHA">FHA</option>
+            <option value="VA">VA</option>
+            <option value="NONQM">Non-QM</option>
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="downPayment" className="mb-1 block font-medium">
+            Down payment ($)
+          </label>
+          <input
+            id="downPayment"
+            name="downPayment"
+            type="number"
+            min="0"
+            step="1"
+            defaultValue="50000"
+            required
+            className="w-full rounded-lg border p-3"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="interestRate" className="mb-1 block font-medium">
+            Estimated annual interest rate (%)
+          </label>
+          <input
+            id="interestRate"
+            name="interestRate"
+            type="number"
+            min="0"
+            max="30"
+            step="0.01"
+            defaultValue="7"
+            required
+            className="w-full rounded-lg border p-3"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="termYears" className="mb-1 block font-medium">
+            Loan term
+          </label>
+          <select
+            id="termYears"
+            name="termYears"
+            defaultValue="30"
+            className="w-full rounded-lg border p-3"
+          >
+            <option value="30">30 years</option>
+            <option value="20">20 years</option>
+            <option value="15">15 years</option>
+            <option value="10">10 years</option>
+          </select>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <label htmlFor="monthlyTaxes" className="mb-1 block text-sm font-medium">
+              Monthly taxes ($)
+            </label>
+            <input
+              id="monthlyTaxes"
+              name="monthlyTaxes"
+              type="number"
+              min="0"
+              step="1"
+              defaultValue="0"
+              className="w-full rounded-lg border p-3"
+            />
+          </div>
+          <div>
+            <label htmlFor="monthlyInsurance" className="mb-1 block text-sm font-medium">
+              Monthly insurance ($)
+            </label>
+            <input
+              id="monthlyInsurance"
+              name="monthlyInsurance"
+              type="number"
+              min="0"
+              step="1"
+              defaultValue="0"
+              className="w-full rounded-lg border p-3"
+            />
+          </div>
+          <div>
+            <label htmlFor="monthlyHoa" className="mb-1 block text-sm font-medium">
+              Monthly HOA ($)
+            </label>
+            <input
+              id="monthlyHoa"
+              name="monthlyHoa"
+              type="number"
+              min="0"
+              step="1"
+              defaultValue="0"
+              className="w-full rounded-lg border p-3"
+            />
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          className="w-full rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white"
+        >
+          Calculate affordability
+        </button>
+      </form>
     </main>
   );
 }

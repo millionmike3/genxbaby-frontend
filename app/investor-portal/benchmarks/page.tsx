@@ -1,87 +1,61 @@
-import { auth } from "@/lib/auth";
-import { getPrisma } from "@/lib/db/prisma";
-import { InvestorBenchmarkChart } from "../_components/InvestorBenchmarkChart";
+﻿import { auth } from "@/lib/auth";
+import { getPrisma } from "@/lib/prisma";
+import { redirect } from "next/navigation";
 
 export default async function InvestorBenchmarkPage() {
-  // 🔐 Read verified session from auth_token
   const session = await auth();
-  if (!session?.user) {
-    throw new Error("Not authenticated");
-  }
+  if (!session || session.role !== "INVESTOR" || !session.userId) redirect("/login");
 
   const prisma = await getPrisma();
-
-  // Fetch equity snapshots
-  const snapshots = await prisma.investorEquitySnapshot.findMany({
-    where: { investorId: session.user.id },
-    orderBy: { createdAt: "asc" },
-    take: 24,
+  const investor = await prisma.investor.findFirst({
+    where: { userId: session.userId },
+    select: { id: true },
   });
 
-  // Fetch benchmark snapshots
-  const benchmarks = await prisma.investorBenchmarkSnapshot.findMany({
-    where: { investorId: session.user.id },
-    orderBy: { createdAt: "asc" },
-    take: 24,
+  if (!investor) redirect("/login");
+
+  const onboarding = await prisma.investorOnboarding.findFirst({
+    where: { investorId: investor.id },
+    orderBy: { createdAt: "desc" },
+    select: { status: true },
   });
 
-  // Build chart data
-  const chartData = snapshots.map((snap, i) => {
-    const b = benchmarks[i];
+  if (onboarding?.status !== "APPROVED") {
+    return <main className="p-8 text-white"><h1 className="text-4xl font-bold">Benchmark Comparison</h1><p className="mt-3 text-slate-400">Available after investor onboarding approval.</p></main>;
+  }
 
-    return {
-      label: snap.createdAt.toLocaleDateString(),
-      portfolio: snap.totalEquity ?? 0,
-      sp500: b?.sp500 ?? 0,
-      reit: b?.reit ?? 0,
-      bond: b?.bond ?? 0,
-    };
+  const investments = await prisma.investment.findMany({
+    where: { investorId: investor.id },
+    select: { amount: true },
   });
 
-  const latest = benchmarks[benchmarks.length - 1];
+  const principal = investments.reduce((sum, item) => sum + item.amount, 0);
 
   return (
-    <div className="space-y-10">
-      <div>
-        <h1 className="text-4xl font-bold mb-4">Benchmark Comparison</h1>
-        <p className="text-slate-300 text-lg">
-          Compare your portfolio performance against major market benchmarks.
+    <main className="space-y-8 p-8 text-white">
+      <header>
+        <h1 className="text-4xl font-bold">Benchmark Comparison</h1>
+        <p className="mt-2 text-lg text-slate-300">
+          Benchmark reporting is awaiting verified portfolio and market return data.
         </p>
-      </div>
+      </header>
 
-      <InvestorBenchmarkChart data={chartData} />
+      <section className="rounded-xl border border-slate-700 bg-slate-800/60 p-6">
+        <p className="text-sm text-slate-400">Recorded invested principal</p>
+        <p className="mt-2 text-3xl font-semibold">
+          {principal.toLocaleString("en-US", { style: "currency", currency: "USD" })}
+        </p>
+        <p className="mt-3 text-sm text-slate-400">
+          Principal is not a performance return and cannot be directly compared with the S&P 500, REIT, or bond index returns.
+        </p>
+      </section>
 
-      {latest && (
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-          <div className="bg-slate-800/60 p-6 rounded-xl border border-slate-700">
-            <h3 className="text-sm text-slate-300">Your Portfolio</h3>
-            <p className="text-3xl font-semibold mt-2">
-              {`${latest.portfolioReturn.toFixed(2)}%`}
-            </p>
-          </div>
-
-          <div className="bg-slate-800/60 p-6 rounded-xl border border-slate-700">
-            <h3 className="text-sm text-slate-300">S&P 500</h3>
-            <p className="text-3xl font-semibold mt-2">
-              {`${latest.sp500Return.toFixed(2)}%`}
-            </p>
-          </div>
-
-          <div className="bg-slate-800/60 p-6 rounded-xl border border-slate-700">
-            <h3 className="text-sm text-slate-300">REIT Index</h3>
-            <p className="text-3xl font-semibold mt-2">
-              {`${latest.reitReturn.toFixed(2)}%`}
-            </p>
-          </div>
-
-          <div className="bg-slate-800/60 p-6 rounded-xl border border-slate-700">
-            <h3 className="text-sm text-slate-300">Bond Index</h3>
-            <p className="text-3xl font-semibold mt-2">
-              {`${latest.bondReturn.toFixed(2)}%`}
-            </p>
-          </div>
-        </div>
-      )}
-    </div>
+      <section className="rounded-xl border border-slate-700 bg-slate-800/60 p-6">
+        <h2 className="text-xl font-semibold">Benchmark data status</h2>
+        <p className="mt-2 text-slate-300">
+          No investor-specific benchmark snapshot source is currently available in the database schema. This page will not display fabricated market comparisons.
+        </p>
+      </section>
+    </main>
   );
 }

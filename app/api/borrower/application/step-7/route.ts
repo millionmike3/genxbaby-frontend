@@ -1,69 +1,109 @@
-import { NextResponse } from "next/server";
-import { getPrisma } from "@/lib/db/prisma";
+﻿import { NextResponse } from "next/server";
+import { getPrisma } from "@/lib/prisma";
+import { getSession } from "@/lib/session";
 
-export async function POST(req: Request) {
-  const prisma = await getPrisma();
-  const data = await req.formData();
+export const dynamic = "force-dynamic";
 
-  const userId = 0;
+const loanPurposes = [
+  "PURCHASE",
+  "REFINANCE_RATE_TERM",
+  "REFINANCE_CASH_OUT",
+] as const;
 
-  const borrower = await prisma.borrower.findFirst({
-    where: { userId },
-    include: {
-      MortgageAsset: true,
-    },
-  });
+function parseOptionalAmount(value: FormDataEntryValue | null) {
+  if (value === null || value === "") return null;
 
-  const mortgage = borrower?.MortgageAsset?.[0];
+  const amount = Number(value);
 
-  if (!borrower || !mortgage) {
-    return NextResponse.redirect("/borrower/application");
+  if (
+    !Number.isSafeInteger(amount) ||
+    amount < 0
+  ) {
+    return undefined;
   }
 
-  const mortgageId = mortgage.id;
+  return amount;
+}
 
-  const purpose = String(data.get("purpose"));
-  const purchasePriceRaw = data.get("purchasePrice");
-  const refinanceAmountRaw = data.get("refinanceAmount");
+export async function POST(request: Request) {
+  const session = await getSession();
 
-  const purchasePrice = purchasePriceRaw ? Number(purchasePriceRaw) : null;
-  const refinanceAmount = refinanceAmountRaw ? Number(refinanceAmountRaw) : null;
+  if (!session) {
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
 
-  // Update mortgage purpose (MortgageAsset)
-  await prisma.MortgageAsset.update({
-    where: { id: mortgageId },
-    data: {
-      purpose,
-      purchasePrice,
-      refinanceAmount,
-    },
+  if (session.role !== "BORROWER" || !session.borrowerId) {
+    return NextResponse.redirect(new URL("/unauthorized", request.url));
+  }
+
+  const formData = await request.formData();
+
+  const purpose = String(formData.get("purpose") ?? "");
+  const purchasePrice = parseOptionalAmount(formData.get("purchasePrice"));
+  const loanAmount = parseOptionalAmount(formData.get("loanAmount"));
+
+  if (
+    !loanPurposes.includes(purpose as (typeof loanPurposes)[number]) ||
+    purchasePrice === undefined ||
+    loanAmount === undefined
+  ) {
+    return NextResponse.json(
+      { error: "Please provide a valid loan purpose and non-negative amounts." },
+      { status: 400 }
+    );
+  }
+
+  const prisma = getPrisma();
+
+  const application = await prisma.application.findFirst({
+    where: { borrowerId: session.borrowerId },
+    orderBy: { createdAt: "desc" },
+    include: { underwriting: true },
   });
 
-  // FraudEvent exists in your schema
-  await prisma.fraudEvent.create({
-    data: {
-      borrowerId: borrower.id,
-      eventType: "PURPOSE_UPDATE",
-      metadata: {
-        purpose,
+  if (!application) {
+    return NextResponse.redirect(new URL("/borrower/application", request.url));
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.application.update({
+      where: { id: application.id },
+      data: {
+        loanPurpose: purpose,
         purchasePrice,
-        refinanceAmount,
+        loanAmount,
       },
-    },
+    });
+
+    await tx.fraudEvent.create({
+      data: {
+        applicationId: application.id,
+        eventType: "PURPOSE_UPDATE",
+        metadata: {
+          loanPurpose: purpose,
+          purchasePrice,
+          loanAmount,
+          source: "BORROWER_APPLICATION_STEP_7",
+        },
+      },
+    });
+
+    await tx.underwritingEvent.create({
+      data: {
+        underwritingCaseId: application.underwriting?.id ?? null,
+        eventType: "BORROWER_LOAN_DETAILS_UPDATED",
+        payload: {
+          applicationId: application.id,
+          loanPurpose: purpose,
+          purchasePrice,
+          loanAmount,
+        },
+      },
+    });
   });
 
-  // UnderwritingPrecheck does NOT exist — use UnderwritingEvent instead
-  await prisma.underwritingEvent.create({
-    data: {
-      underwritingCaseId: mortgage.underwritingCaseId ?? null,
-      eventType: "PURPOSE_UPDATE",
-      payload: {
-        purpose,
-        purchasePrice,
-        refinanceAmount,
-      },
-    },
-  });
-
-  return NextResponse.redirect("/borrower/application/step-8");
+  return NextResponse.redirect(
+    new URL("/borrower/application/step-8", request.url),
+    303
+  );
 }

@@ -1,7 +1,12 @@
-import { getPrisma } from "@/lib/prisma";
+import { requireRole } from "@/lib/auth";
+import { getPrisma } from "@/lib/db/prisma";
 import Link from "next/link";
 
+export const dynamic = "force-dynamic";
+
 export default async function ApplicationsListPage() {
+  await requireRole(["OWNER"]);
+
   const prisma = getPrisma();
 
   const applications = await prisma.application.findMany({
@@ -26,7 +31,7 @@ export default async function ApplicationsListPage() {
         Applications Dashboard
       </h1>
 
-      <div className="border border-slate-800 rounded-lg">
+      <div className="border border-slate-800 rounded-lg overflow-x-auto">
         <table className="w-full text-sm text-slate-300">
           <thead>
             <tr className="border-b border-slate-700 bg-slate-800/40">
@@ -37,38 +42,21 @@ export default async function ApplicationsListPage() {
               <th className="py-3 px-2 text-left">Action</th>
             </tr>
           </thead>
-
           <tbody>
             {applications.map((app) => (
               <tr key={app.id} className="border-b border-slate-800">
                 <td className="py-3 px-2">
-                  {app.borrower?.firstName} {app.borrower?.lastName}
+                  {app.borrower
+                    ? `${app.borrower.firstName} ${app.borrower.lastName}`
+                    : "Unknown borrower"}
                 </td>
-
                 <td className="py-3 px-2">{app.propertyAddress ?? "—"}</td>
-
+                <td className="py-3 px-2">{app.status}</td>
                 <td className="py-3 px-2">
-                  <span
-                    className={
-                      app.status === "submitted"
-                        ? "text-yellow-300"
-                        : app.status === "approved"
-                        ? "text-green-400"
-                        : app.status === "denied"
-                        ? "text-red-400"
-                        : app.status === "returned"
-                        ? "text-orange-300"
-                        : "text-slate-400"
-                    }
-                  >
-                    {app.status}
-                  </span>
+                  {app.updatedAt
+                    ? new Date(app.updatedAt).toLocaleString()
+                    : "—"}
                 </td>
-
-                <td className="py-3 px-2">
-                  {new Date(app.updatedAt).toLocaleString()}
-                </td>
-
                 <td className="py-3 px-2">
                   <Link
                     href={`/owner/applications/${app.id}`}
@@ -79,6 +67,13 @@ export default async function ApplicationsListPage() {
                 </td>
               </tr>
             ))}
+            {applications.length === 0 && (
+              <tr>
+                <td colSpan={5} className="py-8 text-center text-slate-400">
+                  No applications found.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

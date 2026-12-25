@@ -1,118 +1,155 @@
-
+﻿import { auth } from "@/lib/auth";
 import { getPrisma } from "@/lib/db/prisma";
 
 export const dynamic = "force-dynamic";
 
+const ACTIVE_LEAD_STATUSES = [
+  "NEW",
+  "QUALIFYING",
+  "QUALIFIED",
+  "ASSIGNED",
+  "CONTACTED",
+  "ENGAGED",
+  "APPLICATION_STARTED",
+] as const;
+
 export default async function LoanOfficerHomePage() {
+  const session = await auth();
+
+  if (!session || session.role !== "LOAN_OFFICER") {
+    return <main className="min-h-screen bg-slate-950 text-white p-8">Unauthorized</main>;
+  }
+
   const prisma = await getPrisma();
 
-  // Assume current LO is resolved upstream (middleware/session)
-  const loanOfficerId = "CURRENT_LOAN_OFFICER_ID";
+  const officer = await prisma.loanOfficer.findUnique({
+    where: { userId: session.userId },
+    select: { id: true },
+  });
+
+  if (!officer) {
+    return <main className="min-h-screen bg-slate-950 text-white p-8">Loan Officer profile not found.</main>;
+  }
+
+  const now = new Date();
+  const threeDaysFromNow = new Date(now.getTime() + 3 * 86400000);
 
   const [tasks, leads, pipelineLoans, rateLocks] = await Promise.all([
-    prisma.loTask.findMany({
-      where: { loanOfficerId, status: "OPEN" },
-      orderBy: { dueAt: "asc" },
+    prisma.task.findMany({
+      where: { assigneeId: session.userId, status: "OPEN" },
+      orderBy: { createdAt: "asc" },
       take: 20,
+      select: { id: true, title: true, status: true, createdAt: true },
     }),
-    prisma.lead.findMany({
-      where: { loanOfficerId, status: { in: ["NEW", "IN_PROGRESS"] } },
-      orderBy: { score: "desc" },
+    prisma.leadOpportunity.findMany({
+      where: {
+        assignedToUserId: session.userId,
+        status: { in: [...ACTIVE_LEAD_STATUSES] },
+      },
+      orderBy: [{ score: "desc" }, { createdAt: "desc" }],
       take: 20,
+      include: {
+        lead: {
+          select: { name: true, email: true, phone: true, source: true },
+        },
+      },
     }),
-    prisma.loan.findMany({
-      where: { loanOfficerId, status: { in: ["IN_PROCESS", "APPROVED"] } },
+    prisma.application.findMany({
+      where: { loanOfficerId: officer.id },
       orderBy: { createdAt: "desc" },
-      take: 20,
+      take: 50,
+      select: {
+        id: true,
+        loanAmount: true,
+        status: true,
+        milestone: true,
+        createdAt: true,
+        borrower: { select: { fullName: true, email: true } },
+      },
     }),
     prisma.rateLock.findMany({
-      where: { loanOfficerId, status: "LOCKED" },
-      orderBy: { expiresAt: "asc" },
+      where: {
+        application: { is: { loanOfficerId: officer.id } },
+        expires_at: { gte: now },
+      },
+      orderBy: { expires_at: "asc" },
       take: 20,
+      select: {
+        id: true,
+        loan_id: true,
+        locked_rate: true,
+        locked_at: true,
+        expires_at: true,
+      },
     }),
   ]);
 
   const pipelineValue = pipelineLoans.reduce(
-    (sum, l) => sum + (l.loanAmount ?? 0),
+    (sum, loan) => sum + (loan.loanAmount ?? 0),
     0
   );
-
-  const hotLeads = leads.filter((l) => (l.score ?? 0) >= 80).length;
-  const tasksDueToday = tasks.filter((t) => isToday(t.dueAt)).length;
-  const locksExpiringSoon = rateLocks.filter((r) =>
-    isWithinDays(r.expiresAt, 3)
+  const hotLeads = leads.filter((lead) => (lead.score ?? 0) >= 80).length;
+  const locksExpiringSoon = rateLocks.filter(
+    (lock) => lock.expires_at <= threeDaysFromNow
   ).length;
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-6 space-y-12">
+    <main className="min-h-screen bg-slate-950 text-white p-6 space-y-10">
       <h1 className="text-4xl font-bold text-[#3CF46B]">
         Loan Officer Command Center
       </h1>
 
-      {/* Top KPIs */}
       <section className="grid grid-cols-1 md:grid-cols-4 gap-6">
         <Card title="Pipeline Value" value={`$${pipelineValue.toLocaleString()}`} />
         <Card title="Hot Leads" value={hotLeads} />
-        <Card title="Tasks Due Today" value={tasksDueToday} />
+        <Card title="Open Tasks" value={tasks.length} />
         <Card title="Locks Expiring (3d)" value={locksExpiringSoon} />
       </section>
 
-      {/* Tasks */}
-      <Section title="Today’s Tasks">
-        {tasks.length === 0 && (
-          <Empty label="No open tasks. Great time to work your leads." />
-        )}
-        {tasks.map((t) => (
+      <Section title="Open Tasks">
+        {tasks.length === 0 && <Empty label="No open tasks assigned to you." />}
+        {tasks.map((task) => (
           <Row
-            key={t.id}
-            primary={t.title}
-            secondary={t.description}
-            right={formatDue(t.dueAt)}
+            key={task.id}
+            primary={task.title}
+            secondary={`Created ${task.createdAt.toLocaleDateString()}`}
+            right={task.status}
           />
         ))}
       </Section>
 
-      {/* Leads */}
       <Section title="Priority Leads">
-        {leads.length === 0 && (
-          <Empty label="No active leads assigned. Check with your manager." />
-        )}
-        {leads.map((l) => (
+        {leads.length === 0 && <Empty label="No active leads assigned to you." />}
+        {leads.map((item) => (
           <Row
-            key={l.id}
-            primary={`${l.name} (${l.source})`}
-            secondary={l.email || l.phone}
-            right={`Score: ${l.score}`}
+            key={item.id}
+            primary={item.lead.name}
+            secondary={item.lead.email || item.lead.phone || item.lead.source || "No contact details"}
+            right={`Score: ${item.score ?? "—"}`}
           />
         ))}
       </Section>
 
-      {/* Pipeline */}
-      <Section title="Active Pipeline">
-        {pipelineLoans.length === 0 && (
-          <Empty label="No active loans in pipeline." />
-        )}
+      <Section title="Assigned Application Pipeline">
+        {pipelineLoans.length === 0 && <Empty label="No applications assigned to you." />}
         {pipelineLoans.map((loan) => (
           <Row
             key={loan.id}
-            primary={`$${loan.loanAmount.toLocaleString()} • ${loan.product} • ${loan.term}yr`}
-            secondary={`Status: ${loan.status}`}
-            right={new Date(loan.createdAt).toLocaleDateString()}
+            primary={`${loan.borrower?.fullName || loan.borrower?.email || "Borrower"} — $${(loan.loanAmount ?? 0).toLocaleString()}`}
+            secondary={`Status: ${loan.status} | Milestone: ${loan.milestone}`}
+            right={loan.createdAt.toLocaleDateString()}
           />
         ))}
       </Section>
 
-      {/* Rate locks */}
-      <Section title="Rate Locks (Expiring Soon)">
-        {rateLocks.length === 0 && (
-          <Empty label="No active rate locks." />
-        )}
+      <Section title="Rate Locks Expiring Soon">
+        {rateLocks.length === 0 && <Empty label="No upcoming rate-lock expirations." />}
         {rateLocks.map((lock) => (
           <Row
             key={lock.id}
-            primary={`Loan ${lock.loanId} • ${lock.rate.toFixed(3)}%`}
-            secondary={`Locked: ${new Date(lock.lockedAt).toLocaleDateString()}`}
-            right={`Expires: ${new Date(lock.expiresAt).toLocaleDateString()}`}
+            primary={`Loan ${lock.loan_id} — ${lock.locked_rate.toFixed(3)}%`}
+            secondary={`Locked: ${lock.locked_at.toLocaleDateString()}`}
+            right={`Expires: ${lock.expires_at.toLocaleDateString()}`}
           />
         ))}
       </Section>
@@ -150,15 +187,13 @@ function Row({
   right?: string | number | null;
 }) {
   return (
-    <div className="flex items-center justify-between py-2 border-b border-neutral-800 last:border-b-0">
-      <div>
+    <div className="flex items-center justify-between gap-4 py-2 border-b border-neutral-800 last:border-b-0">
+      <div className="min-w-0">
         <p className="text-sm font-semibold">{primary}</p>
-        {secondary && (
-          <p className="text-xs text-slate-400 mt-1">{secondary}</p>
-        )}
+        {secondary && <p className="text-xs text-slate-400 mt-1">{secondary}</p>}
       </div>
-      {right && (
-        <p className="text-xs text-slate-300 ml-4 whitespace-nowrap">{right}</p>
+      {right != null && (
+        <p className="text-xs text-slate-300 whitespace-nowrap">{right}</p>
       )}
     </div>
   );
@@ -166,29 +201,4 @@ function Row({
 
 function Empty({ label }: { label: string }) {
   return <p className="text-xs text-slate-400">{label}</p>;
-}
-
-function isToday(date: Date) {
-  const d = new Date(date);
-  const now = new Date();
-  return (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  );
-}
-
-function isWithinDays(date: Date, days: number) {
-  const d = new Date(date).getTime();
-  const now = Date.now();
-  const diffDays = (d - now) / 86400000;
-  return diffDays >= 0 && diffDays <= days;
-}
-
-function formatDue(date: Date) {
-  const d = new Date(date);
-  return `Due ${d.toLocaleDateString()} ${d.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  })}`;
 }

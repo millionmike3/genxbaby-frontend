@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
 import { jwtVerify } from "jose";
 
@@ -6,10 +6,11 @@ const JWT_SECRET = process.env.JWT_SECRET!;
 
 export async function GET(
   req: Request,
-  { params }: { params: { borrowerId: string } }
+  { params }: { params: Promise<{ borrowerId: string }> }
 ) {
   try {
-    const prisma = getPrisma();
+    const { borrowerId } = await params;
+    const prisma = await getPrisma();
 
     // ----------------------------------------------------
     // 1. Extract unified auth cookie
@@ -60,7 +61,7 @@ export async function GET(
     // 4. Fetch borrower documents
     // ----------------------------------------------------
     const docs = await prisma.borrowerDocument.findMany({
-      where: { borrowerId: params.borrowerId },
+      where: { borrowerId },
       orderBy: { uploadedAt: "desc" },
     });
 
@@ -77,3 +78,5 @@ export async function GET(
     );
   }
 }
+
+

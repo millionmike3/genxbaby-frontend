@@ -6,8 +6,7 @@ async function getFilteredLeads(filters: any) {
 }
 
 export async function GET(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  request: NextRequest
 ) {
   const { searchParams } = new URL(request.url);
 
@@ -24,8 +23,7 @@ export async function GET(
 }
 
 export async function POST(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  request: NextRequest
 ) {
   return NextResponse.json({
     error: "Use /api/leads/import for CSV uploads",

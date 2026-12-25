@@ -1,49 +1,54 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
 import { getPrisma } from "@/lib/prisma";
-import jwt from "jsonwebtoken";
 
-const JWT_SECRET = process.env.JWT_SECRET!;
+export async function GET() {
+  const session = await auth();
 
-export async function GET(req: Request) {
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  if (session.role !== "OWNER" || !session.ownerId) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
   const prisma = getPrisma();
 
-  // Owner JWT
-  const cookieHeader = req.headers.get("cookie") ?? "";
-  const token = cookieHeader
-    .split(";")
-    .map((c) => c.trim())
-    .find((c) => c.startsWith("owner_token="))
-    ?.split("=")[1];
-
-  if (!token) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  let ownerId: string;
-
-  try {
-    const payload = jwt.verify(token, JWT_SECRET) as any;
-    ownerId = payload.sub;
-  } catch {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
   const owner = await prisma.owner.findUnique({
-    where: { id: ownerId },
+    where: { id: session.ownerId },
   });
 
-  const properties = await prisma.property.findMany({
-    where: { ownerId },
-    include: {
-      tenants: true,
-      payments: true,
-      maintenance: true,
-    },
-  });
+  if (!owner) {
+    return NextResponse.json({ error: "Owner record not found" }, { status: 404 });
+  }
+
+  const [properties, mortgageAssets] = await Promise.all([
+    prisma.property.findMany({
+      where: { ownerId: owner.id },
+      include: {
+        tenants: true,
+        payments: true,
+        maintenance: true,
+      },
+    }),
+    prisma.mortgageAsset.findMany({
+      where: { ownerId: owner.id },
+      include: {
+        borrower: true,
+        performance: true,
+        payments: {
+          orderBy: { date: "desc" },
+          take: 5,
+        },
+      },
+    }),
+  ]);
 
   return NextResponse.json({
     success: true,
     owner,
     properties,
+    mortgageAssets,
   });
 }

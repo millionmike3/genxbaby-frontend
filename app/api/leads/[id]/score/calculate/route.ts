@@ -1,4 +1,4 @@
-export const dynamic = "force-dynamic";
+﻿export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
 
@@ -7,7 +7,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id: leadId } = params;
+    const { id: leadId } = await params;
     const body = await request.json();
 
     if (!body || typeof body !== "object") {
@@ -17,7 +17,7 @@ export async function POST(
       );
     }
 
-    // Example scoring logic — replace with your own
+    // Example scoring logic â€” replace with your own
     const score = Math.floor(Math.random() * 100);
 
     return NextResponse.json(

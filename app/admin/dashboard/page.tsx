@@ -1,104 +1,104 @@
-// app/admin/dashboard/page.tsx (or app/admin/page.tsx depending on your route)
-import { requireRole } from "@/lib/auth";
+﻿import { requireRole } from "@/lib/auth";
 import { getCurrentUser } from "@/lib/session";
+import { getPrisma } from "@/lib/prisma";
 import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminDashboardPage() {
-  // Use your existing auth guard
   await requireRole(["ADMIN"]);
-
-  // Use the canonical session resolver
   const user = await getCurrentUser();
 
-  if (!user) {
+  if (!user || user.role !== "ADMIN") {
     return (
-      <main className="min-h-screen flex items-center justify-center bg-slate-900 text-white">
-        <div className="text-center space-y-4">
-          <h1 className="text-3xl font-bold">Not authenticated</h1>
-          <Link href="/admin/login" className="text-[#3CF46B] underline">
-            Go to Admin Login
-          </Link>
-        </div>
+      <main className="min-h-screen bg-slate-950 text-white p-8">
+        <h1 className="text-2xl font-bold">Admin access required</h1>
+        <Link href="/admin/login" className="underline text-emerald-400">
+          Admin Login
+        </Link>
       </main>
     );
   }
 
-  if (user.role !== "admin") {
-    return (
-      <main className="min-h-screen flex items-center justify-center bg-slate-900 text-white">
-        <div className="text-center space-y-4">
-          <h1 className="text-3xl font-bold">Unauthorized</h1>
-          <p className="text-slate-400">Admin access required.</p>
-        </div>
-      </main>
-    );
-  }
+  const prisma = await getPrisma();
 
-  const fullName = user.username ?? user.email ?? "ADMIN";
+  const [
+    totalUsers,
+    borrowers,
+    investors,
+    applications,
+    fraudEvents,
+    pricingSignals,
+  ] = await Promise.all([
+    prisma.user.count(),
+    prisma.borrower.count(),
+    prisma.investor.count(),
+    prisma.application.count(),
+    prisma.fraudEvent.count(),
+    prisma.pricingResult.count(),
+  ]);
+
+  const cards = [
+    ["Total Users", totalUsers],
+    ["Borrowers", borrowers],
+    ["Investors", investors],
+    ["Mortgage Applications", applications],
+    ["Fraud Events", fraudEvents],
+    ["Pricing Results", pricingSignals],
+  ];
+
+  const links = [
+    ["User Management", "/admin/users"],
+    ["Mortgage Applications", "/admin/mortgages"],
+    ["Property Intelligence", "/admin/properties"],
+    ["Pricing Engine", "/admin/pricing"],
+    ["Underwriting Dashboard", "/admin/underwriting"],
+    ["Fraud Intelligence", "/admin/fraud"],
+    ["Investor Management", "/admin/investors"],
+    ["Investor Funding Requests", "/admin/funding"],
+    ["Servicing Engine", "/admin/servicing"],
+    ["Pipeline Dashboard", "/admin/pipeline"],
+    ["System Analytics", "/admin/analytics"],
+    ["Configuration & Integrations", "/admin/config"],
+  ];
 
   return (
-    <main className="min-h-screen bg-slate-900 text-white px-6 md:px-12 lg:px-20 py-16 space-y-12">
-
-      {/* Header */}
-      <header className="space-y-3">
-        <h1 className="text-4xl font-bold text-[#3CF46B]">
-          Admin Dashboard
-        </h1>
-        <p className="text-slate-300">
-          Welcome back, {fullName} — full system control is active.
+    <main className="min-h-screen bg-slate-950 text-white px-6 md:px-12 py-12 space-y-10">
+      <header>
+        <h1 className="text-3xl font-bold text-emerald-400">Admin Dashboard</h1>
+        <p className="text-slate-400 mt-2">
+          Welcome back, {user.username ?? user.email ?? "Administrator"}.
         </p>
       </header>
 
-      {/* KPI Grid */}
       <section>
-        <h2 className="text-2xl font-semibold mb-4">System Overview</h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <DashboardCard title="Total Users" value="—" />
-          <DashboardCard title="Borrowers" value="—" />
-          <DashboardCard title="Investors" value="—" />
-          <DashboardCard title="Active Applications" value="—" />
-          <DashboardCard title="Fraud Events" value="—" />
-          <DashboardCard title="Pricing Signals" value="—" />
+        <h2 className="text-xl font-semibold mb-4">System Overview</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {cards.map(([label, value]) => (
+            <div key={label} className="border border-slate-800 bg-slate-900 rounded-lg p-5">
+              <p className="text-sm text-slate-400">{label}</p>
+              <p className="text-3xl font-bold text-emerald-400 mt-2">
+                {Number(value).toLocaleString()}
+              </p>
+            </div>
+          ))}
         </div>
       </section>
 
-      {/* Navigation Links */}
-      <section className="bg-neutral-800/40 border border-neutral-700 rounded-xl p-6 space-y-4">
-        <h2 className="text-xl font-semibold text-[#3CF46B]">
-          Admin Tools
-        </h2>
-
-        <ul className="space-y-3 text-slate-300">
-          <li><Link href="/admin/users">User Management</Link></li>
-          <li><Link href="/admin/mortgages">Mortgage Applications</Link></li>
-          <li><Link href="/admin/properties">Property Intelligence</Link></li>
-          <li><Link href="/admin/pricing">Pricing Engine</Link></li>
-          <li><Link href="/admin/underwriting">Underwriting Dashboard</Link></li>
-          <li><Link href="/admin/fraud">Fraud Intelligence</Link></li>
-          <li><Link href="/admin/investors">Investor Pricing Sheets</Link></li>
-          <li><Link href="/admin/servicing">Servicing Engine</Link></li>
-          <li><Link href="/admin/pipeline">Pipeline Dashboard</Link></li>
-          <li><Link href="/admin/analytics">System Analytics</Link></li>
-          <li><Link href="/admin/config">Configuration & Integrations</Link></li>
-        </ul>
+      <section className="border border-slate-800 rounded-xl p-6">
+        <h2 className="text-xl font-semibold text-emerald-400 mb-4">Admin Tools</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {links.map(([label, href]) => (
+            <Link
+              key={href}
+              href={href}
+              className="rounded-lg border border-slate-700 bg-slate-900 p-4 hover:border-emerald-400"
+            >
+              {label}
+            </Link>
+          ))}
+        </div>
       </section>
-
-      {/* Footer */}
-      <footer className="pt-10 text-slate-500 text-sm">
-        GenXBaby OS — Institutional‑grade financial intelligence.
-      </footer>
     </main>
-  );
-}
-
-function DashboardCard({ title, value }: { title: string; value: any }) {
-  return (
-    <div className="border border-neutral-700 bg-neutral-800/40 rounded-lg p-4 shadow-sm">
-      <h3 className="text-lg font-medium text-slate-300">{title}</h3>
-      <p className="text-3xl font-bold mt-2 text-[#3CF46B]">{value}</p>
-    </div>
   );
 }

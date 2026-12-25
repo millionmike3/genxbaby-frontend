@@ -16,6 +16,37 @@ const ALLOWED_TYPES: Record<string, string> = {
   "image/png": "png",
 };
 
+function hasValidFileSignature(bytes: Uint8Array, mimeType: string): boolean {
+  if (mimeType === "application/pdf") {
+    return (
+      bytes.length >= 5 &&
+      bytes[0] === 0x25 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x44 &&
+      bytes[3] === 0x46 &&
+      bytes[4] === 0x2d
+    );
+  }
+
+  if (mimeType === "image/jpeg") {
+    return (
+      bytes.length >= 3 &&
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff
+    );
+  }
+
+  if (mimeType === "image/png") {
+    const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    return (
+      bytes.length >= signature.length &&
+      signature.every((value, index) => bytes[index] === value)
+    );
+  }
+
+  return false;
+}
 export async function POST(req: NextRequest) {
   let uploadedPath: string | null = null;
 
@@ -116,6 +147,16 @@ export async function POST(req: NextRequest) {
       `${randomUUID()}-${safeName || `document.${extension}`}`;
 
     const bytes = new Uint8Array(await file.arrayBuffer());
+
+    if (!hasValidFileSignature(bytes, file.type)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "The file contents do not match the selected PDF, JPEG, or PNG format",
+        },
+        { status: 415 }
+      );
+    }
     const supabase = getSupabaseServer();
 
     const { error: storageError } = await supabase.storage
@@ -190,3 +231,4 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+

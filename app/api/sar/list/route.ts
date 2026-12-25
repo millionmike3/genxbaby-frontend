@@ -3,8 +3,7 @@ import { getPrisma } from "@/lib/prisma";
 import { jwtVerify } from "jose";
 
 export async function GET(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  request: NextRequest
 ) {
   try {
     // ---------------------------------------------

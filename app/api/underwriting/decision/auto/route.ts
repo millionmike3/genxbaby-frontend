@@ -1,29 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
-import { DAL } from "@/lib/dal"; // your DAL index barrel
-
-export const dynamic = "force-dynamic";
+﻿import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(request: NextRequest) {
-  try {
-    const body = await request.json();
-    const { applicationId } = body;
-
-    if (!applicationId) {
-      return NextResponse.json(
-        { error: "applicationId is required" },
-        { status: 400 }
-      );
-    }
-
-    // ⭐ FIX — use the new DAL underwriting engine
-    const decision = await DAL.Underwriting.decide(applicationId);
-
-    return NextResponse.json({ success: true, decision });
-  } catch (err) {
-    console.error("AUTO UNDERWRITING ERROR:", err);
-    return NextResponse.json(
-      { error: "Failed to generate underwriting decision" },
-      { status: 500 }
-    );
-  }
+  return NextResponse.json(
+    {
+      success: false,
+      error: "Automatic underwriting decisions must be requested through the underwriting worker integration. No local decision engine is configured in this frontend.",
+    },
+    { status: 501 }
+  );
 }

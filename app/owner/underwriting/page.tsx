@@ -1,9 +1,10 @@
-
+﻿
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 
 import { getPrisma } from "@/lib/prisma";
+import { requireRole } from "@/lib/auth";
 import Link from "next/link";
 
 // VISX CHARTS
@@ -31,9 +32,12 @@ import UnderwriterDriftChart from "./components/UnderwriterDriftChart";
 import UnderwriterReplayTimeline from "./components/UnderwriterReplayTimeline";
 
 export default async function UnderwritingDashboard() {
+  const session = await requireRole(["OWNER"]);
+  if (!session.ownerId) throw new Error("OWNER account has no linked company Owner record.");
   const prisma = getPrisma();
 
   const applications = await prisma.application.findMany({
+    where: { ownerId: session.ownerId },
     orderBy: { updatedAt: "desc" },
     include: {
       borrower: true,
@@ -45,15 +49,41 @@ export default async function UnderwritingDashboard() {
       fraudEvents: true,
       milestones: true,
       aiScoring: true,
+      ScoringResult: true,
     },
   });
 
   const underwriterStats = await prisma.underwriterDecision.groupBy({
     by: ["underwriterId"],
+    where: { application: { ownerId: session.ownerId } },
     _avg: { decisionTimeMs: true },
     _count: { decision: true },
   });
 
+  const decisionRecords = await prisma.underwriterDecision.findMany({
+    where: { application: { ownerId: session.ownerId } },
+    include: {
+      application: {
+        include: {
+          underwriting: true,
+          ScoringResult: true,
+          aiScoring: true,
+        },
+      },
+    },
+  });
+
+  const replayRecords = decisionRecords.map((record) => ({
+    underwriterId: record.underwriterId,
+    decision: record.decision,
+    riskScore: record.application.underwriting?.riskScore ?? record.application.ScoringResult?.riskScore ?? 0,
+    fraudScore: record.application.underwriting?.fraudScore ?? record.application.ScoringResult?.fraudScore ?? record.application.fraudScore ?? 0,
+    fico: record.application.aiScoring[0]?.fico ?? null,
+    income: record.application.aiScoring[0]?.income ?? null,
+    propertyType: record.application.aiScoring[0]?.propertyType ?? null,
+    decisionTimeMs: record.decisionTimeMs,
+    createdAt: record.createdAt,
+  }));
   const total = applications.length;
   const approved = applications.filter((a) => a.status === "approved").length;
   const denied = applications.filter((a) => a.status === "denied").length;
@@ -61,13 +91,13 @@ export default async function UnderwritingDashboard() {
   const submitted = applications.filter((a) => a.status === "submitted").length;
 
   const upiMetrics = computeUPIMetrics(underwriterStats);
-  const upiDrift = computeUPIDrift(underwriterStats);
-  const upiReplay = computeUPIReplay(applications);
+  const upiDrift = computeUPIDrift(replayRecords);
+  const upiReplay = computeUPIReplay(replayRecords);
 
   const fraudTrend = applications
     .map((a) => ({
       date: a.updatedAt,
-      score: a.aiScoring?.score ?? 0,
+      score: a.underwriting?.fraudScore ?? a.ScoringResult?.fraudScore ?? a.fraudScore ?? 0,
     }))
     .sort((a, b) => a.date.getTime() - b.date.getTime());
 
@@ -84,23 +114,23 @@ export default async function UnderwritingDashboard() {
     }, [] as { date: Date; count: number }[])
     .sort((a, b) => a.date.getTime() - b.date.getTime());
 
-  const riskScores = applications.map((a) => a.aiScoring?.score ?? 0);
+  const riskScores = applications.map((a) => a.underwriting?.riskScore ?? a.ScoringResult?.riskScore ?? 0);
 
   const scatterData = applications.map((a) => ({
-    risk: a.aiScoring?.score ?? 0,
-    impulsiveness: a.aiScoring?.score ?? 0,
+    risk: a.underwriting?.riskScore ?? a.ScoringResult?.riskScore ?? 0,
+    impulsiveness: a.ScoringResult?.impulsivenessScore ?? 0,
   }));
 
   const heatmapData = applications.slice(0, 10).map((a) => ({
     day: a.updatedAt.toLocaleDateString("en-US", { month: "numeric", day: "numeric" }),
-    fraud: a.aiScoring?.score ?? 0,
-    risk: a.aiScoring?.score ?? 0,
+    fraud: a.underwriting?.fraudScore ?? a.ScoringResult?.fraudScore ?? a.fraudScore ?? 0,
+    risk: a.underwriting?.riskScore ?? a.ScoringResult?.riskScore ?? 0,
   }));
 
   const personaData = applications.map((a) => ({
-    fraud: a.aiScoring?.score ?? 0,
-    risk: a.aiScoring?.score ?? 0,
-    impulsiveness: a.aiScoring?.score ?? 0,
+    fraud: a.underwriting?.fraudScore ?? a.ScoringResult?.fraudScore ?? a.fraudScore ?? 0,
+    risk: a.underwriting?.riskScore ?? a.ScoringResult?.riskScore ?? 0,
+    impulsiveness: a.ScoringResult?.impulsivenessScore ?? 0,
   }));
 
   const { assignments } = kmeans(personaData, 3);
@@ -132,26 +162,26 @@ export default async function UnderwritingDashboard() {
   };
 
   const fraudClusterData = applications.map((a) => ({
-    fraud: a.aiScoring?.score ?? 0,
-    risk: a.aiScoring?.score ?? 0,
-    impulsiveness: a.aiScoring?.score ?? 0,
+    fraud: a.underwriting?.fraudScore ?? a.ScoringResult?.fraudScore ?? a.fraudScore ?? 0,
+    risk: a.underwriting?.riskScore ?? a.ScoringResult?.riskScore ?? 0,
+    impulsiveness: a.ScoringResult?.impulsivenessScore ?? 0,
   }));
 
   const { assignments: fraudAssignments } = fraudClusterEngine(fraudClusterData, 4);
 
   const trajectoryData = applications.map((a) => ({
     timestamp: a.updatedAt,
-    fraud: a.aiScoring?.score ?? 0,
-    risk: a.aiScoring?.score ?? 0,
-    impulsiveness: a.aiScoring?.score ?? 0,
+    fraud: a.underwriting?.fraudScore ?? a.ScoringResult?.fraudScore ?? a.fraudScore ?? 0,
+    risk: a.underwriting?.riskScore ?? a.ScoringResult?.riskScore ?? 0,
+    impulsiveness: a.ScoringResult?.impulsivenessScore ?? 0,
   }));
 
   const portfolioBehaviorData = applications.map((a) => ({
     borrowerId: a.borrowerId,
     timestamp: a.updatedAt,
-    fraud: a.aiScoring?.score ?? 0,
-    risk: a.aiScoring?.score ?? 0,
-    impulsiveness: a.aiScoring?.score ?? 0,
+    fraud: a.underwriting?.fraudScore ?? a.ScoringResult?.fraudScore ?? a.fraudScore ?? 0,
+    risk: a.underwriting?.riskScore ?? a.ScoringResult?.riskScore ?? 0,
+    impulsiveness: a.ScoringResult?.impulsivenessScore ?? 0,
   }));
 
   const BVI = computeBehavioralVolatilityIndex(portfolioBehaviorData);
@@ -210,7 +240,7 @@ export default async function UnderwritingDashboard() {
           <BehavioralVolatilityGauge score={BVI} />
 
           <div className="text-slate-300 text-sm mt-2">
-            Stability Score (0–100)
+            Stability Score (0â€“100)
           </div>
         </div>
 
@@ -250,7 +280,7 @@ export default async function UnderwritingDashboard() {
                 </td>
 
                 <td className="py-3 px-2">
-                  {app.propertyAddress ?? "—"}
+                  {app.propertyAddress ?? "â€”"}
                 </td>
 
                 <td className="py-3 px-2">
@@ -291,3 +321,5 @@ export default async function UnderwritingDashboard() {
     </div>
   );
 }
+
+

@@ -3,10 +3,10 @@ import { getPrisma } from "@/lib/db/prisma";
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: Record<string, string> }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id: leadId } = params;
+    const { id: leadId } = await params;
     const body = await request.json();
 
     if (!body || typeof body !== "object") {

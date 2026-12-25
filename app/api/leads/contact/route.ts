@@ -9,7 +9,7 @@ async function logContactAttempt(
   return;
 }
 
-export async function POST(request: NextRequest, { params }: { params: Record<string, string> }) {
+export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
 

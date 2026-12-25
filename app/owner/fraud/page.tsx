@@ -1,87 +1,20 @@
-import { getPrisma } from "@/lib/db/prisma";
+﻿import { requireRole } from "@/lib/auth";
 
-export const dynamic = "force-dynamic";
-
-export default async function OwnerFraudIntelligenceDashboard() {
-  const prisma = await getPrisma();
-
-  const events = await prisma.fraudEvent.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 200,
-  });
-
-  const highRiskCount = events.filter((e) => e.riskScore >= 80).length;
-  const mediumRiskCount = events.filter(
-    (e) => e.riskScore >= 50 && e.riskScore < 80
-  ).length;
-  const lowRiskCount = events.filter((e) => e.riskScore < 50).length;
+export default async function OwnerFraudPage() {
+  await requireRole(["OWNER"]);
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-10 space-y-10">
-      <header>
-        <h1 className="text-3xl font-bold text-[#3CF46B]">
-          Fraud Intelligence Dashboard
-        </h1>
-        <p className="text-slate-400 text-sm mt-2">
-          Monitoring fraud signals across all applications.
+    <main className="min-h-screen bg-[#070b11] p-6 text-white md:p-10">
+      <p className="text-sm text-[#00d6a0]">GENXBABY · OWNER</p>
+      <h1 className="mt-2 text-3xl font-bold">Fraud Monitoring</h1>
+      <section className="mt-6 max-w-3xl rounded-xl border border-slate-800 bg-[#0c131d] p-6">
+        <h2 className="text-lg font-semibold">Owner-scoped fraud feed unavailable</h2>
+        <p className="mt-3 text-sm leading-6 text-slate-400">
+          Fraud events are recorded against users and applications. The
+          current schema does not provide a verified Owner relationship for
+          those records. This page will show authorized events when that
+          relationship is established; it will not expose global fraud records.
         </p>
-      </header>
-
-      {/* Risk Summary */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-neutral-900 border border-neutral-700 rounded-xl p-6">
-          <h2 className="text-xl font-semibold text-red-400">High Risk</h2>
-          <p className="text-3xl font-bold mt-2">{highRiskCount}</p>
-        </div>
-
-        <div className="bg-neutral-900 border border-neutral-700 rounded-xl p-6">
-          <h2 className="text-xl font-semibold text-yellow-400">Medium Risk</h2>
-          <p className="text-3xl font-bold mt-2">{mediumRiskCount}</p>
-        </div>
-
-        <div className="bg-neutral-900 border border-neutral-700 rounded-xl p-6">
-          <h2 className="text-xl font-semibold text-green-400">Low Risk</h2>
-          <p className="text-3xl font-bold mt-2">{lowRiskCount}</p>
-        </div>
-      </section>
-
-      {/* Event List */}
-      <section className="bg-neutral-900 border border-neutral-700 rounded-xl p-6 space-y-4">
-        <h2 className="text-xl font-semibold mb-4">Recent Fraud Events</h2>
-
-        {events.length === 0 ? (
-          <p className="text-slate-400">No fraud events recorded.</p>
-        ) : (
-          <div className="space-y-3">
-            {events.map((event) => (
-              <div
-                key={event.id}
-                className="border border-neutral-800 rounded p-4 space-y-2"
-              >
-                <p className="text-sm text-slate-300">
-                  <strong>Event:</strong> {event.type}
-                </p>
-                <p className="text-sm text-slate-300">
-                  <strong>Risk Score:</strong>{" "}
-                  <span
-                    className={
-                      event.riskScore >= 80
-                        ? "text-red-400"
-                        : event.riskScore >= 50
-                        ? "text-yellow-400"
-                        : "text-green-400"
-                    }
-                  >
-                    {event.riskScore}
-                  </span>
-                </p>
-                <p className="text-xs text-slate-500">
-                  {new Date(event.createdAt).toLocaleString()}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
       </section>
     </main>
   );

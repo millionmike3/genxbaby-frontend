@@ -1,106 +1,120 @@
-import { auth } from "@/lib/auth";
-import { getPrisma } from "@/lib/db/prisma";
+﻿import { auth } from "@/lib/auth";
+import { getPrisma } from "@/lib/prisma";
+import { redirect } from "next/navigation";
+
+function numericEntries(value: unknown): Array<[string, number]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  return Object.entries(value as Record<string, unknown>).filter(
+    (entry): entry is [string, number] =>
+      typeof entry[1] === "number" && Number.isFinite(entry[1])
+  );
+}
 
 export default async function InvestorRecommendationsPage() {
-  // 🔐 Read verified session from auth_token
   const session = await auth();
-  if (!session?.user) {
-    throw new Error("Not authenticated");
-  }
+  if (!session || session.role !== "INVESTOR" || !session.userId) redirect("/login");
 
   const prisma = await getPrisma();
-
-  const risk = await prisma.investorRiskScore.findFirst({
-    where: { investorId: session.user.id },
+  const investor = await prisma.investor.findFirst({
+    where: { userId: session.userId },
+    select: { id: true },
   });
 
-  const div = await prisma.investorDiversificationAnalytics.findFirst({
-    where: { investorId: session.user.id },
+  if (!investor) redirect("/login");
+
+  const onboarding = await prisma.investorOnboarding.findFirst({
+    where: { investorId: investor.id },
     orderBy: { createdAt: "desc" },
+    select: { status: true },
   });
 
-  const alloc = await prisma.investorAllocationDynamics.findFirst({
-    where: { investorId: session.user.id },
-    orderBy: { createdAt: "desc" },
-  });
-
-  const equity = await prisma.investorEquitySnapshot.findFirst({
-    where: { investorId: session.user.id },
-    orderBy: { createdAt: "desc" },
-  });
-
-  const factors = div?.factors ?? {};
-  const allocation = alloc?.allocation ?? {};
-
-  const recommendations: string[] = [];
-
-  if ((risk?.score ?? 0) > 0.75) {
-    recommendations.push(
-      "Your risk score is elevated. Consider shifting a portion of capital into lower‑volatility strategies."
-    );
+  if (onboarding?.status !== "APPROVED") {
+    return <main className="p-8 text-white"><h1 className="text-4xl font-bold">Portfolio Insights</h1><p className="mt-3 text-slate-400">Available after investor onboarding approval.</p></main>;
   }
 
-  if ((risk?.score ?? 0) < 0.35) {
-    recommendations.push(
-      "Your risk score is conservative. If your horizon is long, you may be under‑allocated to growth assets."
-    );
-  }
+  const [risk, diversification, allocation] = await Promise.all([
+    prisma.investorRiskScore.findFirst({
+      where: { investorId: investor.id },
+      select: { score: true, factors: true },
+    }),
+    prisma.investorDiversificationAnalytics.findFirst({
+      where: { investorId: investor.id },
+      orderBy: { createdAt: "desc" },
+      select: { diversificationScore: true, factors: true, createdAt: true },
+    }),
+    prisma.investorAllocationDynamics.findFirst({
+      where: { investorId: investor.id },
+      orderBy: { createdAt: "desc" },
+      select: { allocation: true, createdAt: true },
+    }),
+  ]);
 
-  if (Object.keys(allocation).length > 0) {
-    const entries = Object.entries(allocation).sort(
-      (a, b) => (b[1] as number) - (a[1] as number)
-    );
-    const [topLabel, topValue] = entries[0];
-    if ((topValue as number) > 0.4) {
-      recommendations.push(
-        `You have significant concentration in ${topLabel}. Consider diversifying to reduce single‑bucket exposure.`
+  const riskFactors = numericEntries(risk?.factors);
+  const diversificationFactors = numericEntries(diversification?.factors);
+  const allocationEntries = numericEntries(allocation?.allocation);
+
+  const observations: string[] = [];
+
+  if (allocationEntries.length > 0) {
+    const total = allocationEntries.reduce((sum, [, value]) => sum + Math.max(value, 0), 0);
+    if (total > 0) {
+      const [largestLabel, largestValue] = [...allocationEntries].sort((a, b) => b[1] - a[1])[0];
+      observations.push(
+        `Largest recorded allocation category: ${largestLabel} (${((Math.max(largestValue, 0) / total) * 100).toFixed(1)}% of the positive numeric allocation values).`
       );
     }
   }
 
-  if (factors["liquidity"] && factors["liquidity"] < 0.3) {
-    recommendations.push(
-      "Your liquidity factor is low. Increasing exposure to more liquid positions can improve flexibility."
-    );
+  if (riskFactors.length > 0) {
+    observations.push(`The risk record contains ${riskFactors.length} numeric factor${riskFactors.length === 1 ? "" : "s"}.`);
   }
 
-  if (factors["concentration"] && factors["concentration"] > 0.6) {
-    recommendations.push(
-      "Portfolio concentration is high. Spreading capital across more sectors or regions may reduce idiosyncratic risk."
-    );
-  }
-
-  if (equity?.growthYtd && equity.growthYtd < 0) {
-    recommendations.push(
-      "Your year‑to‑date equity growth is negative. Review underperforming holdings and consider rebalancing."
-    );
-  }
-
-  if (recommendations.length === 0) {
-    recommendations.push(
-      "Your current portfolio profile appears balanced. Continue monitoring risk, diversification, and performance over time."
-    );
+  if (diversificationFactors.length > 0) {
+    observations.push(`The diversification record contains ${diversificationFactors.length} numeric factor${diversificationFactors.length === 1 ? "" : "s"}.`);
   }
 
   return (
-    <div className="space-y-10">
-      <div>
-        <h1 className="text-4xl font-bold mb-4">AI‑Driven Recommendations</h1>
-        <p className="text-slate-300 text-lg">
-          Insights based on your risk, diversification, allocation, and equity profile.
+    <main className="space-y-8 p-8 text-white">
+      <header>
+        <h1 className="text-4xl font-bold">Portfolio Insights</h1>
+        <p className="mt-2 text-lg text-slate-300">
+          Observations from your recorded investor analytics.
         </p>
-      </div>
+      </header>
 
-      <div className="space-y-4">
-        {recommendations.map((rec, i) => (
-          <div
-            key={i}
-            className="bg-slate-800/60 p-6 rounded-xl border border-slate-700"
-          >
-            <p className="text-slate-200 text-sm">{rec}</p>
-          </div>
+      <section className="grid gap-5 md:grid-cols-2">
+        <article className="rounded-xl border border-slate-700 bg-slate-800/60 p-5">
+          <p className="text-sm text-slate-400">Risk score</p>
+          <p className="mt-2 text-3xl font-semibold">
+            {typeof risk?.score === "number" ? risk.score.toFixed(2) : "Not recorded"}
+          </p>
+        </article>
+        <article className="rounded-xl border border-slate-700 bg-slate-800/60 p-5">
+          <p className="text-sm text-slate-400">Diversification score</p>
+          <p className="mt-2 text-3xl font-semibold">
+            {typeof diversification?.diversificationScore === "number"
+              ? diversification.diversificationScore.toFixed(2)
+              : "Not recorded"}
+          </p>
+        </article>
+      </section>
+
+      <section className="space-y-4">
+        <h2 className="text-2xl font-semibold">Recorded observations</h2>
+        {observations.length === 0 ? (
+          <p className="rounded-xl border border-slate-700 bg-slate-800/60 p-6 text-slate-400">
+            No numeric risk, allocation, or diversification observations are currently recorded.
+          </p>
+        ) : observations.map((item, index) => (
+          <article key={index} className="rounded-xl border border-slate-700 bg-slate-800/60 p-5">
+            <p className="text-slate-200">{item}</p>
+          </article>
         ))}
-      </div>
-    </div>
+      </section>
+
+      <p className="text-xs text-slate-500">
+        These are data observations, not personalized investment recommendations or predictions.
+      </p>
+    </main>
   );
 }

@@ -1,39 +1,52 @@
-import { getPrisma } from "@/lib/db/prisma";
+﻿import { getPrisma } from "@/lib/db/prisma";
+import { getSession } from "@/lib/session";
 import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
-function statusColor(status: string) {
-  switch (status) {
-    case "OPEN":
-      return "text-yellow-400 font-semibold";
-    case "CLEARED":
-      return "text-[#3CF46B] font-semibold";
-    case "WAIVED":
-      return "text-blue-400 font-semibold";
-    default:
-      return "text-slate-300";
-  }
-}
+const ALLOWED_DOCUMENT_TYPES = new Set([
+  "identity",
+  "income",
+  "paystub",
+  "w2",
+  "tax_return",
+  "bank_statement",
+  "asset",
+  "insurance",
+  "purchase_contract",
+  "other",
+]);
 
 export default async function BorrowerConditionsPage() {
+  const session = await getSession();
+
+  if (!session || session.role !== "BORROWER" || !session.borrowerId) {
+    return (
+      <main className="min-h-screen bg-slate-950 text-white p-6">
+        <h1 className="text-xl font-semibold">Please sign in as a borrower.</h1>
+      </main>
+    );
+  }
+
   const prisma = await getPrisma();
 
-  // TODO: Replace with authenticated borrower userId
-  const userId = 0;
-
-  const borrower = await prisma.borrower.findFirst({
-    where: { userId },
+  const borrower = await prisma.borrower.findUnique({
+    where: { id: session.borrowerId },
     include: {
       applications: {
+        orderBy: { createdAt: "desc" },
         include: {
-          documentRequirements: true,
+          documentRequirements: {
+            orderBy: { createdAt: "desc" },
+          },
         },
       },
     },
   });
 
-  if (!borrower || borrower.applications.length === 0) {
+  const application = borrower?.applications[0];
+
+  if (!application) {
     return (
       <main className="min-h-screen bg-slate-950 text-white p-6">
         <h1 className="text-xl font-semibold">No active application found</h1>
@@ -41,83 +54,106 @@ export default async function BorrowerConditionsPage() {
     );
   }
 
-  const application = borrower.applications[0];
   const conditions = application.documentRequirements;
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-6 space-y-12">
-      {/* HEADER */}
+    <main className="min-h-screen bg-slate-950 text-white p-6 space-y-8">
       <header>
         <h1 className="text-3xl font-bold text-[#3CF46B] mb-2">
           Your Conditions
         </h1>
         <p className="text-sm text-slate-400">
-          Review and respond to underwriting conditions required for loan approval.
+          Review outstanding document requirements and upload the requested
+          documents for review.
         </p>
       </header>
 
-      {/* CONDITIONS LIST */}
       <section className="bg-neutral-900 border border-neutral-700 rounded-xl p-6 space-y-6">
-        <h2 className="text-xl font-semibold mb-4">Outstanding Conditions</h2>
+        <h2 className="text-xl font-semibold">Document Requirements</h2>
 
         {conditions.length === 0 ? (
-          <p className="text-slate-400 text-sm">You have no conditions at this time.</p>
+          <p className="text-slate-400 text-sm">
+            You have no document requirements at this time.
+          </p>
         ) : (
-          <div className="space-y-6">
-            {conditions.map((c) => (
-              <div
-                key={c.id}
-                className="border border-neutral-800 rounded-lg p-4 space-y-3 bg-neutral-800/40"
-              >
-                {/* Condition Text */}
-                <div className="flex justify-between items-center">
-                  <p className="text-slate-100 text-sm">{c.requirement}</p>
-                  <span className={statusColor(c.status)}>{c.status}</span>
-                </div>
+          <div className="space-y-5">
+            {conditions.map((condition) => {
+              const documentType = ALLOWED_DOCUMENT_TYPES.has(condition.type)
+                ? condition.type
+                : "other";
 
-                {/* Underwriter Notes */}
-                {c.notes && (
-                  <p className="text-slate-400 text-xs">
-                    <strong>Notes:</strong> {c.notes}
-                  </p>
-                )}
+              return (
+                <div
+                  key={condition.id}
+                  className="border border-neutral-800 rounded-lg p-4 space-y-3 bg-neutral-800/40"
+                >
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <p className="text-slate-100 text-sm font-semibold">
+                      {condition.label}
+                    </p>
+                    <span
+                      className={
+                        condition.satisfied
+                          ? "text-[#3CF46B] font-semibold"
+                          : "text-yellow-400 font-semibold"
+                      }
+                    >
+                      {condition.satisfied ? "Satisfied" : "Outstanding"}
+                    </span>
+                  </div>
 
-                {/* Upload Response */}
-                {c.status === "OPEN" && (
-                  <form
-                    action="/api/borrower/conditions/respond"
-                    method="POST"
-                    encType="multipart/form-data"
-                    className="space-y-3"
-                  >
-                    <input type="hidden" name="conditionId" value={c.id} />
+                  {condition.reason && (
+                    <p className="text-slate-400 text-xs">
+                      {condition.reason}
+                    </p>
+                  )}
 
-                    <div className="flex flex-col">
-                      <label className="text-sm text-slate-400 mb-1">
-                        Upload Response
-                      </label>
+                  {!condition.satisfied && (
+                    <form
+                      action="/api/documents/upload/general"
+                      method="POST"
+                      encType="multipart/form-data"
+                      className="space-y-3"
+                    >
                       <input
-                        type="file"
-                        name="file"
-                        required
-                        className="bg-slate-800 text-white px-3 py-2 rounded-md"
+                        type="hidden"
+                        name="applicationId"
+                        value={application.id}
                       />
-                    </div>
+                      <input
+                        type="hidden"
+                        name="documentType"
+                        value={documentType}
+                      />
 
-                    <button className="px-4 py-2 bg-[#3CF46B] text-black rounded-md font-semibold hover:bg-[#32d05f] transition">
-                      Submit Response
-                    </button>
-                  </form>
-                )}
+                      <label className="block text-sm text-slate-400">
+                        Upload requested document
+                        <input
+                          type="file"
+                          name="file"
+                          accept=".pdf,.jpg,.jpeg,.png"
+                          required
+                          className="block mt-2 w-full bg-slate-800 text-white px-3 py-2 rounded-md"
+                        />
+                      </label>
 
-                {/* Cleared / Waived */}
-                {c.status !== "OPEN" && (
-                  <p className="text-slate-400 text-xs">
-                    This condition has been {c.status.toLowerCase()}.
-                  </p>
-                )}
-              </div>
-            ))}
+                      <button
+                        type="submit"
+                        className="px-4 py-2 bg-[#3CF46B] text-black rounded-md font-semibold hover:bg-[#32d05f] transition"
+                      >
+                        Upload for Review
+                      </button>
+                    </form>
+                  )}
+
+                  {condition.satisfied && (
+                    <p className="text-slate-400 text-xs">
+                      This requirement has been marked satisfied.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

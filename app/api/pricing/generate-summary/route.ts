@@ -1,24 +1,11 @@
-import { NextRequest,  NextResponse } from "next/server";
-import { PricingDAL } from "@/lib/dal/pricing";
-import { DocumentDAL } from "@/lib/dal/document";
+import { NextResponse } from "next/server";
 
-export async function POST(request: NextRequest, { params }: { params: Record<string, string> }) {
-  const { applicationId } = await request.json();
-
-  const pricing = await PricingDAL.getByApplication(applicationId);
-
-  const url = await generatePricingSummary(pricing);
-
-  const doc = await DocumentDAL.create({
-    applicationId,
-    name: "Pricing Summary",
-    type: "pricing-summary",
-    url,
-  });
-
-  return NextResponse.json({ data: doc });
-}
-
-async function generatePricingSummary(pricing: any) {
-  return `https://storage.example.com/pricing/${crypto.randomUUID()}.pdf`;
+export async function POST() {
+  return NextResponse.json(
+    { error: "Pricing summary generation is not currently available." },
+    {
+      status: 410,
+      headers: { "Cache-Control": "no-store" },
+    }
+  );
 }

@@ -1,4 +1,5 @@
-import { getPrisma } from "@/lib/prisma";
+﻿import { getPrisma } from "@/lib/prisma";
+import { requireRole } from "@/lib/auth";
 
 
 
@@ -18,6 +19,7 @@ async function getOnboardingApps() {
 }
 
 export default async function AdminOnboardingPage() {
+  await requireRole(["ADMIN"]);
   const apps = await getOnboardingApps();
 
   return (
@@ -99,3 +101,4 @@ export default async function AdminOnboardingPage() {
     </main>
   );
 }
+

@@ -1,137 +1,111 @@
-import { getPrisma } from "@/lib/db/prisma";
-import Link from "next/link";
+﻿import { redirect } from "next/navigation";
+import { getPrisma } from "@/lib/prisma";
+import { getSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-export default async function Step7LoanPurpose() {
-  const prisma = await getPrisma();
+const loanPurposes = [
+  "PURCHASE",
+  "REFINANCE_RATE_TERM",
+  "REFINANCE_CASH_OUT",
+];
 
-  // TODO: Replace with authenticated borrower userId
-  const userId = 0;
+export default async function BorrowerApplicationStep7Page() {
+  const session = await getSession();
 
-  const borrower = await prisma.borrower.findFirst({
-    where: { userId },
-    include: {
-      mortgage: true,
-    },
-  });
-
-  if (!borrower || !borrower.mortgage) {
-    return (
-      <main className="min-h-screen bg-slate-950 text-white p-6">
-        <h1 className="text-xl font-semibold">No active application found</h1>
-      </main>
-    );
+  if (!session) redirect("/login");
+  if (session.role !== "BORROWER" || !session.borrowerId) {
+    redirect("/unauthorized");
   }
 
-  const loan = borrower.mortgage;
+  const prisma = getPrisma();
+
+  const application = await prisma.application.findFirst({
+    where: { borrowerId: session.borrowerId },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!application) redirect("/borrower/application");
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-6 space-y-10">
-      {/* HEADER */}
-      <header>
-        <h1 className="text-2xl font-bold text-[#3CF46B]">
-          Step 7 — Loan Purpose
-        </h1>
-        <p className="text-slate-400 text-sm">
-          Tell us the purpose of your loan.
+    <main className="mx-auto max-w-3xl space-y-6 p-6">
+      <div>
+        <p className="text-sm text-gray-500">Borrower application · Step 7</p>
+        <h1 className="mt-2 text-3xl font-bold">Loan and property details</h1>
+        <p className="mt-2 text-gray-600">
+          Confirm the purpose of your loan and the relevant property amounts.
         </p>
-      </header>
+      </div>
 
-      {/* EXISTING PURPOSE */}
-      {loan.purpose && (
-        <section className="space-y-4">
-          <h2 className="text-lg font-semibold">Current Loan Purpose</h2>
-
-          <div className="bg-neutral-900 border border-neutral-700 rounded-xl p-4 space-y-2">
-            <p className="text-slate-100 text-sm">
-              <strong>Purpose:</strong> {loan.purpose}
-            </p>
-
-            {loan.purchasePrice && (
-              <p className="text-slate-300 text-sm">
-                <strong>Purchase Price:</strong>{" "}
-                ${loan.purchasePrice.toLocaleString()}
-              </p>
-            )}
-
-            {loan.refinanceAmount && (
-              <p className="text-slate-300 text-sm">
-                <strong>Refinance Amount:</strong>{" "}
-                ${loan.refinanceAmount.toLocaleString()}
-              </p>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* PURPOSE FORM */}
-      <section className="bg-neutral-900 border border-neutral-700 rounded-xl p-6 space-y-6">
-        <h2 className="text-xl font-semibold mb-3">Update Loan Purpose</h2>
-
-        <form
-          action="/api/borrower/application/step-7"
-          method="POST"
-          className="space-y-6"
-        >
-          {/* Purpose */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">Loan Purpose</label>
-            <select
-              name="purpose"
-              required
-              defaultValue={loan.purpose ?? ""}
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            >
-              <option value="">Choose purpose…</option>
-              <option value="PURCHASE">Purchase</option>
-              <option value="REFINANCE_RATE_TERM">Refinance — Rate/Term</option>
-              <option value="REFINANCE_CASH_OUT">Refinance — Cash‑Out</option>
-            </select>
-          </div>
-
-          {/* Purchase Price */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">
-              Purchase Price (if purchase)
-            </label>
-            <input
-              type="number"
-              name="purchasePrice"
-              defaultValue={loan.purchasePrice ?? ""}
-              min={0}
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-              placeholder="Enter purchase price"
-            />
-          </div>
-
-          {/* Refinance Amount */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">
-              Refinance Amount (if refinance)
-            </label>
-            <input
-              type="number"
-              name="refinanceAmount"
-              defaultValue={loan.refinanceAmount ?? ""}
-              min={0}
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-              placeholder="Enter refinance amount"
-            />
-          </div>
-
-          <button className="px-6 py-3 bg-[#3CF46B] text-black font-semibold rounded-lg hover:bg-[#32d05f] transition">
-            Save & Continue
-          </button>
-        </form>
+      <section className="rounded-xl border p-5">
+        <p className="text-sm text-gray-500">Current application</p>
+        <p className="mt-1 font-medium">{application.id}</p>
+        <p className="mt-2 text-sm text-gray-600">
+          Current loan purpose: {application.loanPurpose || "Not provided"}
+        </p>
       </section>
 
-      <Link
-        href="/borrower/application"
-        className="inline-block px-4 py-2 bg-neutral-700 rounded-md text-sm hover:bg-neutral-600 transition"
+      <form
+        action="/api/borrower/application/step-7"
+        method="POST"
+        className="space-y-5 rounded-xl border p-6"
       >
-        Back to Steps
-      </Link>
+        <div>
+          <label htmlFor="purpose" className="mb-1 block font-medium">
+            Loan purpose
+          </label>
+          <select
+            id="purpose"
+            name="purpose"
+            required
+            defaultValue={application.loanPurpose || "PURCHASE"}
+            className="w-full rounded-lg border p-3"
+          >
+            {loanPurposes.map((purpose) => (
+              <option key={purpose} value={purpose}>
+                {purpose.replaceAll("_", " ")}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="purchasePrice" className="mb-1 block font-medium">
+            Property purchase price ($)
+          </label>
+          <input
+            id="purchasePrice"
+            name="purchasePrice"
+            type="number"
+            min="0"
+            step="1"
+            defaultValue={application.purchasePrice ?? ""}
+            className="w-full rounded-lg border p-3"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="loanAmount" className="mb-1 block font-medium">
+            Requested loan amount ($)
+          </label>
+          <input
+            id="loanAmount"
+            name="loanAmount"
+            type="number"
+            min="0"
+            step="1"
+            defaultValue={application.loanAmount ?? ""}
+            className="w-full rounded-lg border p-3"
+          />
+        </div>
+
+        <button
+          type="submit"
+          className="w-full rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white"
+        >
+          Save and continue
+        </button>
+      </form>
     </main>
   );
 }

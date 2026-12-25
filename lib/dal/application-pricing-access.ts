@@ -13,29 +13,15 @@ export async function getApplicationPricingForSession(
     where: { id: applicationId },
     select: {
       id: true,
-      borrower: {
-        select: {
-          userId: true,
-        },
-      },
-      loanOfficer: {
-        select: {
-          userId: true,
-        },
-      },
+      borrower: { select: { userId: true } },
+      loanOfficer: { select: { userId: true } },
       pipelineDeals: {
         select: {
-          investor: {
-            select: {
-              userId: true,
-            },
-          },
+          investor: { select: { userId: true } },
         },
       },
       pricingResults: {
-        orderBy: {
-          createdAt: "desc",
-        },
+        orderBy: { createdAt: "desc" },
         select: {
           id: true,
           createdAt: true,
@@ -45,12 +31,8 @@ export async function getApplicationPricingForSession(
         },
       },
       timelineEvents: {
-        where: {
-          type: "PRICING",
-        },
-        orderBy: {
-          createdAt: "asc",
-        },
+        where: { type: "PRICING" },
+        orderBy: { createdAt: "asc" },
         select: {
           id: true,
           message: true,
@@ -80,6 +62,29 @@ export async function getApplicationPricingForSession(
   }
 
   const latest = application.pricingResults[0] ?? null;
+  const isLoanOfficer = session.role === "LOAN_OFFICER";
+
+  if (isLoanOfficer) {
+    const pricing = latest
+      ? {
+          finalRate: latest.finalRate,
+          createdAt: latest.createdAt,
+        }
+      : null;
+
+    return {
+      status: 200 as const,
+      data: {
+        application: { id: application.id },
+        pricing,
+        pricingHistory: application.pricingResults.map((item) => ({
+          createdAt: item.createdAt,
+          finalRate: item.finalRate,
+        })),
+        timeline: [],
+      },
+    };
+  }
 
   const components =
     latest?.components !== null &&
@@ -104,9 +109,7 @@ export async function getApplicationPricingForSession(
   return {
     status: 200 as const,
     data: {
-      application: {
-        id: application.id,
-      },
+      application: { id: application.id },
       pricing,
       pricingHistory: application.pricingResults,
       timeline: application.timelineEvents,

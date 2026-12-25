@@ -1,17 +1,34 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getFraudForApplication } from "@/lib/dal/fraud";
+﻿import { NextResponse } from "next/server";
+import { getSession } from "@/lib/session";
+import { getPrisma } from "@/lib/db/prisma";
+import { getAccessibleApplication } from "@/lib/api/application-access";
 
-export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(
+  _request: Request,
+  { params }: { params: Promise<{ applicationId: string }> }
+) {
   try {
-    const { id } = params;
-    const events = await getFraudForApplication(id);
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { applicationId } = await params;
+    const application = await getAccessibleApplication(applicationId, session);
+
+    if (!application) {
+      return NextResponse.json({ success: false, error: "Application not found" }, { status: 404 });
+    }
+
+    const prisma = await getPrisma();
+    const events = await prisma.fraudEvent.findMany({
+      where: { applicationId },
+      orderBy: { createdAt: "desc" },
+    });
 
     return NextResponse.json({ success: true, data: events });
-  } catch (err) {
-    console.error("Application Fraud Error:", err);
-    return NextResponse.json(
-      { success: false, error: "Internal Server Error" },
-      { status: 500 }
-    );
+  } catch (error) {
+    console.error("Application Fraud Error:", error);
+    return NextResponse.json({ success: false, error: "Internal Server Error" }, { status: 500 });
   }
 }

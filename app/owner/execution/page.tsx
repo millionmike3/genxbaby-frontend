@@ -1,105 +1,59 @@
+﻿import { requireRole } from "@/lib/auth";
+import { getPrisma } from "@/lib/prisma";
 
-import { getPrisma } from "@/lib/db/prisma";
+export default async function OwnerExecutionPage() {
+  const session = await requireRole(["OWNER"]);
+  const prisma = getPrisma();
 
-export const dynamic = "force-dynamic";
+  const assets = session.ownerId
+    ? await prisma.mortgageAsset.findMany({
+        where: { ownerId: session.ownerId },
+        select: { id: true, status: true, loanAmount: true, currentBalance: true, interestRate: true },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      })
+    : [];
 
-export default async function SecondaryMarketExecutionDashboard() {
-  const prisma = await getPrisma();
-
-  const executions = await prisma.secondaryExecution.findMany({
-    orderBy: { executedAt: "desc" },
-    take: 200,
-  });
-
-  const totalExecutions = executions.length;
-  const totalPnL = executions.reduce(
-    (sum, e) => sum + (e.realizedPnl ?? 0),
-    0
-  );
-  const avgPairOffCost =
-    executions.reduce((sum, e) => sum + (e.pairOffCost ?? 0), 0) /
-    (totalExecutions || 1);
-
-  const mandatoryCount = executions.filter(
-    (e) => e.executionType === "MANDATORY"
-  ).length;
-  const bestEffortsCount = executions.filter(
-    (e) => e.executionType === "BEST_EFFORTS"
-  ).length;
+  const money = (value: number) =>
+    new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-6 space-y-12">
-      <h1 className="text-4xl font-bold text-[#3CF46B]">
-        Secondary‑Market Execution Dashboard
-      </h1>
-
-      <p className="text-slate-300 text-sm">
-        Monitor execution performance, pair‑off costs, delivery windows, and investor profitability.
+    <main className="min-h-screen space-y-6 bg-[#070b11] p-6 text-white md:p-10">
+      <p className="text-sm text-[#00d6a0]">GENXBABY · OWNER</p>
+      <h1 className="text-3xl font-bold">Asset Execution Register</h1>
+      <p className="text-sm text-slate-400">
+        Recorded mortgage assets and their current statuses. This is not a live trading or loan execution feed.
       </p>
-
-      <section className="grid grid-cols-1 md:grid-cols-4 gap-6">
-        <Card title="Total Executions" value={totalExecutions} />
-        <Card title="Total Realized P&L" value={`$${totalPnL.toLocaleString()}`} />
-        <Card title="Avg Pair‑Off Cost" value={`$${avgPairOffCost.toLocaleString()}`} />
-        <Card
-          title="Mandatory vs Best Efforts"
-          value={`${mandatoryCount} / ${bestEffortsCount}`}
-        />
-      </section>
-
-      <section className="bg-neutral-900 border border-neutral-700 rounded-xl p-6">
-        <h2 className="text-2xl font-bold text-[#3CF46B] mb-4">
-          Recent Executions
-        </h2>
-
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-slate-400">
-              <th className="text-left py-2">Timestamp</th>
-              <th className="text-left py-2">Investor</th>
-              <th className="text-left py-2">Type</th>
-              <th className="text-left py-2">Delivery Window</th>
-              <th className="text-left py-2">Pair‑Off Cost</th>
-              <th className="text-left py-2">Realized P&L</th>
-            </tr>
-          </thead>
-          <tbody>
-            {executions.map((e) => (
-              <tr key={e.id} className="border-t border-neutral-800">
-                <td className="py-2">
-                  {new Date(e.executedAt).toLocaleString()}
-                </td>
-                <td className="py-2">{e.investorName}</td>
-                <td className="py-2">{e.executionType}</td>
-                <td className="py-2">{e.deliveryWindowDays} days</td>
-                <td className="py-2">
-                  ${Number(e.pairOffCost ?? 0).toLocaleString()}
-                </td>
-                <td className="py-2">
-                  <span
-                    className={
-                      (e.realizedPnl ?? 0) >= 0
-                        ? "text-[#3CF46B]"
-                        : "text-red-400"
-                    }
-                  >
-                    ${Number(e.realizedPnl ?? 0).toLocaleString()}
-                  </span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <section className="rounded-xl border border-slate-800 bg-[#0c131d] p-5">
+        {assets.length === 0 ? (
+          <p className="text-sm text-slate-400">No mortgage assets recorded.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="text-slate-400">
+                <tr className="border-b border-slate-700">
+                  <th className="py-3 pr-4">Asset</th>
+                  <th className="py-3 pr-4">Status</th>
+                  <th className="py-3 pr-4">Original Amount</th>
+                  <th className="py-3 pr-4">Balance</th>
+                  <th className="py-3">Rate</th>
+                </tr>
+              </thead>
+              <tbody>
+                {assets.map((asset) => (
+                  <tr key={asset.id} className="border-b border-slate-800">
+                    <td className="py-3 pr-4">{asset.id.slice(0, 12)}</td>
+                    <td className="py-3 pr-4">{asset.status}</td>
+                    <td className="py-3 pr-4">{money(asset.loanAmount)}</td>
+                    <td className="py-3 pr-4">{money(asset.currentBalance)}</td>
+                    <td className="py-3">{asset.interestRate}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </main>
-  );
-}
-
-function Card({ title, value }: { title: string; value: number | string }) {
-  return (
-    <div className="bg-neutral-900 border border-neutral-700 rounded-xl p-6">
-      <h3 className="text-lg font-semibold text-slate-300">{title}</h3>
-      <p className="text-3xl font-bold mt-2">{value}</p>
-    </div>
   );
 }

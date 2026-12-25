@@ -37,6 +37,34 @@ export default async function PricingPage({
 
   const { application, pricing, timeline } = result.data;
 
+  if (session.role === "LOAN_OFFICER") {
+    return (
+      <main className="p-6 space-y-6">
+        <h1 className="text-2xl font-bold">
+          Approved Pricing — Application #{application.id}
+        </h1>
+        <section className="border rounded-xl p-6 space-y-3">
+          <h2 className="text-lg font-semibold">Borrower Rate</h2>
+          {pricing ? (
+            <>
+              <p className="text-3xl font-bold">
+                {formatPercent(pricing.finalRate)}
+              </p>
+              {pricing.createdAt instanceof Date && (
+                <p className="text-sm text-gray-500">
+                  Updated {pricing.createdAt.toLocaleString()}
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-gray-500">
+              No approved rate is available yet.
+            </p>
+          )}
+        </section>
+      </main>
+    );
+  }
   if (!pricing) {
     return (
       <div className="p-6">

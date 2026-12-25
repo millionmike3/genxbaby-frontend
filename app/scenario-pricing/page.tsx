@@ -1,101 +1,325 @@
-"use client";
+﻿"use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
+
+type PricingEngineResult = {
+  base_rate: number;
+  fico_ltv_adjustment: number;
+  adjustment_source?: string;
+  adjustments?: Record<string, unknown>;
+  investor_adjustment: number;
+  adjusted_rate: number;
+  final_rate: number;
+  investor: string;
+  rate_type: string;
+  inputs?: Record<string, unknown>;
+  version?: number;
+  pricing_model?: string;
+};
+
+type PricingResponse = {
+  version?: number;
+  result?: PricingEngineResult;
+  error?: string;
+  detail?: unknown;
+};
+
+const inputClass =
+  "w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-white outline-none focus:border-emerald-400";
+
+const labelClass = "mb-1 text-sm text-slate-400";
+
+function Rate({ value }: { value: number }) {
+  return <>{value.toFixed(4)}%</>;
+}
+
+function AdjustmentValue({ value }: { value: unknown }) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return <>{value > 0 ? "+" : ""}{value.toFixed(4)} percentage points</>;
+  }
+
+  if (typeof value === "string" || typeof value === "boolean") {
+    return <>{String(value)}</>;
+  }
+
+  return <>{JSON.stringify(value)}</>;
+}
 
 export default function ScenarioPricingPage() {
-  const [result, setResult] = useState(null);
+  const [result, setResult] = useState<PricingEngineResult | null>(null);
+  const [version, setVersion] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(e) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
     setResult(null);
+    setVersion(null);
+    setLoading(true);
 
-    const formData = new FormData(e.target);
+    try {
+      const formData = new FormData(e.currentTarget);
 
-    const res = await fetch("/scenario-pricing/run", {
-      method: "POST",
-      body: formData,
-    });
+      const res = await fetch("/scenario-pricing/run", {
+        method: "POST",
+        body: formData,
+      });
 
-    const json = await res.json();
+      const json = (await res.json()) as PricingResponse;
 
-    if (json.error) {
-      setError(json.error);
-      return;
+      if (!res.ok || json.error || json.detail) {
+        const detailMessage =
+          typeof json.detail === "string"
+            ? json.detail
+            : Array.isArray(json.detail)
+              ? json.detail
+                  .map((item) =>
+                    typeof item === "object" &&
+                    item !== null &&
+                    "msg" in item
+                      ? String(item.msg)
+                      : String(item)
+                  )
+                  .join("; ")
+              : undefined;
+
+        setError(
+          json.error ??
+          detailMessage ??
+          "Unable to run pricing scenario."
+        );
+        return;
+      }
+
+      const pricing = json.result;
+      const requiredNumbers: (keyof PricingEngineResult)[] = [
+        "base_rate",
+        "fico_ltv_adjustment",
+        "investor_adjustment",
+        "adjusted_rate",
+        "final_rate",
+      ];
+
+      if (
+        !pricing ||
+        requiredNumbers.some(
+          (field) =>
+            typeof pricing[field] !== "number" ||
+            !Number.isFinite(pricing[field] as number)
+        )
+      ) {
+        setError("The pricing engine returned an incomplete or invalid result.");
+        return;
+      }
+
+      setResult(pricing);
+      setVersion(json.version ?? pricing.version ?? null);
+    } catch {
+      setError("Unable to connect to the pricing service. Please try again.");
+    } finally {
+      setLoading(false);
     }
-
-    setResult(json);
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-6 space-y-10">
-      <h1 className="text-4xl font-bold text-[#3CF46B]">
-        Scenario Pricing Engine
-      </h1>
+    <main className="min-h-screen space-y-8 bg-slate-950 p-6 text-white">
+      <header>
+        <h1 className="text-3xl font-bold text-emerald-400">
+          Scenario Pricing Engine
+        </h1>
+        <p className="mt-2 text-sm text-slate-400">
+          Pricing scenarios are calculated by the GX Pricing Engine.
+        </p>
+      </header>
 
-      <form onSubmit={handleSubmit} className="grid grid-cols-2 gap-6 bg-neutral-900 p-6 rounded-xl border border-neutral-700">
-        <Input label="Credit Score" name="creditScore" type="number" />
-        <Input label="LTV" name="ltv" type="number" step="0.01" />
-        <Input label="CLTV" name="cltv" type="number" step="0.01" />
-        <Input label="DTI" name="dti" type="number" step="0.01" />
-        <Input label="Loan Amount" name="loanAmount" type="number" />
-        <Input label="Product Type" name="product" placeholder="Conventional, FHA, VA, Jumbo" />
-        <Input label="Term (years)" name="term" type="number" />
-        <Input label="Occupancy" name="occupancy" placeholder="Primary, Second, Investment" />
-        <Input label="Purpose" name="purpose" placeholder="Purchase, Refi, Cash-Out" />
+      <form
+        onSubmit={handleSubmit}
+        className="grid grid-cols-1 gap-5 rounded-xl border border-slate-700 bg-slate-900 p-6 md:grid-cols-2"
+      >
+        <div>
+          <label className={labelClass} htmlFor="creditScore">Credit Score (FICO)</label>
+          <input id="creditScore" name="creditScore" type="number" min="300" max="850" required className={inputClass} placeholder="740" />
+        </div>
 
-        <button className="col-span-2 w-full px-6 py-3 bg-[#3CF46B] text-black font-semibold rounded-lg hover:bg-[#32d05f] transition">
-          Run Pricing Scenario
+        <div>
+          <label className={labelClass} htmlFor="ltv">LTV (%)</label>
+          <input id="ltv" name="ltv" type="number" min="0.01" max="100" step="0.01" required className={inputClass} placeholder="80" />
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="dti">DTI (%)</label>
+          <input id="dti" name="dti" type="number" min="0" max="100" step="0.01" className={inputClass} placeholder="Optional" />
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="loanAmount">Loan Amount ($)</label>
+          <input id="loanAmount" name="loanAmount" type="number" min="1" required className={inputClass} placeholder="350000" />
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="product">Product Type</label>
+          <select id="product" name="product" defaultValue="conventional" className={inputClass}>
+            <option value="conventional">Conventional / Standard</option>
+            <option value="jumbo">Jumbo</option>
+            <option value="non-qm">Non-QM</option>
+            <option value="dscr">DSCR</option>
+            <option value="bank statement">Bank Statement</option>
+            <option value="asset qualifier">Asset Qualifier</option>
+          </select>
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="term">Rate Term</label>
+          <select id="term" name="term" defaultValue="30" className={inputClass}>
+            <option value="30">30-Year Fixed</option>
+            <option value="15">15-Year Fixed</option>
+            <option value="10">10-Year Fixed</option>
+            <option value="7">7/1 ARM</option>
+            <option value="5">5/1 ARM</option>
+          </select>
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="occupancy">Occupancy</label>
+          <select id="occupancy" name="occupancy" defaultValue="primary" className={inputClass}>
+            <option value="primary">Primary Residence</option>
+            <option value="second_home">Second Home</option>
+            <option value="investment">Investment Property</option>
+          </select>
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="purpose">Loan Purpose</label>
+          <select id="purpose" name="purpose" defaultValue="purchase" className={inputClass}>
+            <option value="purchase">Purchase</option>
+            <option value="refinance">Rate-and-Term Refinance</option>
+            <option value="cash-out">Cash-Out Refinance</option>
+            <option value="delayed financing">Delayed Financing</option>
+          </select>
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="propertyType">Property Type</label>
+          <select id="propertyType" name="property_type" defaultValue="single_family" className={inputClass}>
+            <option value="single_family">Single Family</option>
+            <option value="condo">Condominium</option>
+            <option value="non_warrantable_condo">Non-Warrantable Condo</option>
+            <option value="2_4_unit">2–4 Units</option>
+            <option value="mixed_use">Mixed Use</option>
+          </select>
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="state">Property State (optional)</label>
+          <input id="state" name="state" type="text" maxLength={2} className={inputClass} placeholder="NY" />
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="investor">Investor</label>
+          <select id="investor" name="investor" defaultValue="SubstantialFunding" className={inputClass}>
+            <option value="SubstantialFunding">Substantial Funding</option>
+            <option value="Bayview">Bayview</option>
+            <option value="AXA">AXA</option>
+            <option value="Wealthfront">Wealthfront</option>
+          </select>
+        </div>
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="col-span-1 rounded-lg bg-emerald-400 px-6 py-3 font-semibold text-slate-950 transition hover:bg-emerald-300 disabled:opacity-50 md:col-span-2"
+        >
+          {loading ? "Calculating with GX Pricing Engine..." : "Run Pricing Scenario"}
         </button>
       </form>
 
-      {error && <p className="text-red-400 text-sm">{error}</p>}
+      {error && (
+        <p role="alert" className="rounded-lg border border-red-800 bg-red-950/40 p-4 text-sm text-red-300">
+          {error}
+        </p>
+      )}
 
       {result && (
-        <section className="bg-neutral-900 border border-neutral-700 rounded-xl p-6 space-y-4">
-          <h2 className="text-2xl font-bold text-[#3CF46B]">Pricing Results</h2>
+        <section className="space-y-5 rounded-xl border border-slate-700 bg-slate-900 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-2xl font-bold text-emerald-400">Engine Pricing Results</h2>
+            <span className="text-xs text-slate-400">
+              Engine version {version ?? result.version ?? "—"}
+            </span>
+          </div>
 
-          <p className="text-sm text-slate-300">
-            Base Rate: {result.baseRate.toFixed(3)}%
-          </p>
-          <p className="text-sm text-slate-300">
-            LLPA Adjustments: {result.llpaBps} bps
-          </p>
-          <p className="text-sm text-slate-300">
-            Overlays: {result.overlayBps} bps
-          </p>
-          <p className="text-sm text-slate-300">
-            Margin Controls: {result.marginBps} bps
-          </p>
-          <p className="text-sm text-slate-300">
-            Delivery Pricing: {result.deliveryBps} bps
-          </p>
-          <p className="text-sm text-slate-300">
-            Exceptions: {result.exceptionBps} bps
-          </p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-lg bg-slate-800 p-4">
+              <p className="text-sm text-slate-400">Base Rate</p>
+              <p className="mt-1 text-2xl font-semibold"><Rate value={result.base_rate} /></p>
+            </div>
 
-          <h3 className="text-xl font-bold text-white">
-            Final Rate: {result.finalRate.toFixed(3)}%
-          </h3>
+            <div className="rounded-lg bg-slate-800 p-4">
+              <p className="text-sm text-slate-400">FICO / LTV Adjustment</p>
+              <p className="mt-1 text-2xl font-semibold">
+                {result.fico_ltv_adjustment > 0 ? "+" : ""}
+                {result.fico_ltv_adjustment.toFixed(4)} pp
+              </p>
+              {result.adjustment_source && (
+                <p className="mt-1 text-xs text-slate-400">{result.adjustment_source}</p>
+              )}
+            </div>
+
+            <div className="rounded-lg bg-slate-800 p-4">
+              <p className="text-sm text-slate-400">Investor Adjustment</p>
+              <p className="mt-1 text-2xl font-semibold">
+                {result.investor_adjustment > 0 ? "+" : ""}
+                {result.investor_adjustment.toFixed(4)} pp
+              </p>
+              <p className="mt-1 text-xs text-slate-400">{result.investor}</p>
+            </div>
+
+            <div className="rounded-lg bg-slate-800 p-4">
+              <p className="text-sm text-slate-400">Adjusted Rate</p>
+              <p className="mt-1 text-2xl font-semibold"><Rate value={result.adjusted_rate} /></p>
+            </div>
+
+            <div className="rounded-lg bg-slate-800 p-4">
+              <p className="text-sm text-slate-400">Rate Type</p>
+              <p className="mt-1 text-lg font-semibold">{result.rate_type}</p>
+            </div>
+          </div>
+
+          {result.adjustments && Object.keys(result.adjustments).length > 0 && (
+            <div className="space-y-3">
+              <h3 className="text-lg font-semibold text-white">Individual Engine Adjustments</h3>
+              <div className="divide-y divide-slate-700 rounded-lg border border-slate-700">
+                {Object.entries(result.adjustments).map(([name, value]) => (
+                  <div key={name} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                    <span className="text-slate-300">{name.replaceAll("_", " ")}</span>
+                    <span className="font-medium text-white">
+                      <AdjustmentValue value={value} />
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-5">
+            <p className="text-sm font-medium text-emerald-300">Final Engine Rate</p>
+            <p className="mt-1 text-4xl font-bold text-emerald-300">
+              <Rate value={result.final_rate} />
+            </p>
+            <p className="mt-2 text-xs text-slate-400">
+              Calculated by the GX Pricing Engine. Adjustments are percentage points, not basis points.
+            </p>
+          </div>
+
+          {result.pricing_model && (
+            <p className="text-xs text-slate-500">Pricing model: {result.pricing_model}</p>
+          )}
         </section>
       )}
     </main>
   );
 }
 
-function Input({ label, name, type = "text", placeholder, step }) {
-  return (
-    <div className="flex flex-col">
-      <label className="text-sm text-slate-400 mb-1">{label}</label>
-      <input
-        type={type}
-        name={name}
-        step={step}
-        placeholder={placeholder}
-        required
-        className="bg-slate-800 text-white px-3 py-2 rounded-md"
-      />
-    </div>
-  );
-}
+
+

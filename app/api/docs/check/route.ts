@@ -3,8 +3,7 @@ import { getPrisma } from "@/lib/prisma";
 import { generateCertifiedCheckPdf } from "@/lib/pdf/check";
 
 export async function POST(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  request: NextRequest
 ) {
   const { profileId, payee, amount, memo } = await request.json();
 

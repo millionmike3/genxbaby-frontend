@@ -2,7 +2,7 @@ import { NextRequest,  NextResponse } from "next/server";
 import { ScoringDAL } from "@/lib/dal/scoring";
 import { DocumentDAL } from "@/lib/dal/document";
 
-export async function POST(request: NextRequest, { params }: { params: Record<string, string> }) {
+export async function POST(request: NextRequest) {
   const { applicationId } = await request.json();
 
   const scoring = await ScoringDAL.getLatest(applicationId);

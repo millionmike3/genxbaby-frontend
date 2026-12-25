@@ -1,150 +1,184 @@
-import Link from "next/link";
-
-
-import { getPrisma } from "@/lib/db/prisma";
-
-export const dynamic = "force-dynamic";
-
+﻿import Link from "next/link";
+import { getPrisma } from "@/lib/prisma";
 
 interface PageProps {
-  params: {
-    id: string;
-  };
+  params: Promise<{ id: string }>;
 }
 
 export default async function InvestorAllocatePage({ params }: PageProps) {
+  const { id } = await params;
   const prisma = await getPrisma();
-  const investorId = params.id;
 
   const investor = await prisma.investor.findUnique({
-    where: { id: investorId },
+    where: { id },
     include: {
-      allocations: true,
+      investments: {
+        orderBy: { createdAt: "desc" },
+        include: {
+          deal: {
+            select: {
+              id: true,
+              name: true,
+              summary: true,
+            },
+          },
+        },
+      },
+      commitments: {
+        orderBy: { createdAt: "desc" },
+      },
     },
   });
 
   if (!investor) {
     return (
-      <main className="min-h-screen bg-slate-950 text-white p-6">
-        <h1 className="text-xl font-semibold text-red-500">Investor not found</h1>
+      <main className="min-h-screen bg-slate-950 p-6 text-white">
+        <h1 className="text-xl font-semibold text-red-400">
+          Investor not found
+        </h1>
+        <Link href="/admin/investors" className="mt-4 inline-block text-emerald-400">
+          Back to investors
+        </Link>
       </main>
     );
   }
 
-  const loans = await prisma.mortgage.findMany({
-    orderBy: { createdAt: "desc" },
-    include: {
-      borrower: true,
-      property: true,
-      pricing: true,
-      underwriting: true,
-      allocations: true,
-    },
-  });
+  const investedCapital = investor.investments.reduce(
+    (total, investment) => total + investment.amount,
+    0
+  );
+
+  const committedCapital = investor.commitments.reduce(
+    (total, commitment) => total + commitment.amount,
+    0
+  );
+
+  const money = (amount: number) =>
+    amount.toLocaleString("en-US", {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 2,
+    });
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-6 space-y-12">
-      <header>
-        <h1 className="text-3xl font-bold text-[#3CF46B] mb-2">
-          Allocate Capital — {investor.name}
-        </h1>
-        <p className="text-sm text-slate-400">
-          Deploy investor capital into active mortgage loans.
-        </p>
+    <main className="min-h-screen space-y-8 bg-slate-950 p-6 text-white">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold text-emerald-400">
+            Capital Deployment
+          </h1>
+          <p className="mt-2 text-slate-400">
+            Investor: {investor.name}
+          </p>
+          <p className="text-sm text-slate-500">
+            Deal investments and commitments recorded in GenXBaby.
+          </p>
+        </div>
+        <Link
+          href={`/admin/investors/${investor.id}`}
+          className="rounded-lg bg-slate-800 px-4 py-2 text-sm hover:bg-slate-700"
+        >
+          Back to Investor
+        </Link>
       </header>
 
-      {/* Allocation Form */}
-      <section className="bg-neutral-900 border border-neutral-700 rounded-xl p-6 space-y-6">
-        <h2 className="text-xl font-semibold mb-4">New Allocation</h2>
-
-        <form
-          action="/api/admin/investors/allocate"
-          method="POST"
-          className="space-y-4"
-        >
-          <input type="hidden" name="investorId" value={investorId} />
-
-          {/* Loan Selection */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">Select Loan</label>
-            <select
-              name="mortgageId"
-              required
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-            >
-              <option value="">Choose a loan…</option>
-              {loans.map((loan) => (
-                <option key={loan.id} value={loan.id}>
-                  Loan #{loan.id} — {loan.borrower.fullName} —{" "}
-                  {loan.property.address}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Allocation Amount */}
-          <div className="flex flex-col">
-            <label className="text-sm text-slate-400 mb-1">Amount</label>
-            <input
-              type="number"
-              name="amount"
-              required
-              min={1}
-              className="bg-slate-800 text-white px-3 py-2 rounded-md"
-              placeholder="Enter allocation amount"
-            />
-          </div>
-
-          <button className="px-6 py-3 bg-[#3CF46B] text-black font-semibold rounded-lg hover:bg-[#32d05f] transition">
-            Allocate Capital
-          </button>
-        </form>
+      <section className="grid gap-4 md:grid-cols-3">
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+          <p className="text-sm text-slate-400">Invested Principal</p>
+          <p className="mt-2 text-2xl font-semibold">
+            {money(investedCapital)}
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+          <p className="text-sm text-slate-400">Committed Capital</p>
+          <p className="mt-2 text-2xl font-semibold">
+            {money(committedCapital)}
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+          <p className="text-sm text-slate-400">Deal Investments</p>
+          <p className="mt-2 text-2xl font-semibold">
+            {investor.investments.length}
+          </p>
+        </div>
       </section>
 
-      {/* Existing Allocations */}
-      <section>
-        <h2 className="text-xl font-semibold mb-4">Existing Allocations</h2>
+      <section className="space-y-4">
+        <h2 className="text-xl font-semibold">Investment Records</h2>
 
-        <div className="space-y-4">
-          {investor.allocations.length === 0 && (
-            <p className="text-sm text-slate-400">No allocations found.</p>
-          )}
-
-          {investor.allocations.map((alloc) => (
-            <div
-              key={alloc.id}
-              className="bg-neutral-900 border border-neutral-700 rounded-xl p-6"
+        {investor.investments.length === 0 ? (
+          <p className="rounded-xl border border-slate-800 bg-slate-900 p-5 text-slate-400">
+            No deal investments have been recorded.
+          </p>
+        ) : (
+          investor.investments.map((investment) => (
+            <article
+              key={investment.id}
+              className="rounded-xl border border-slate-800 bg-slate-900 p-5"
             >
-              <h3 className="text-lg font-semibold">
-                Loan #{alloc.mortgageId}
-              </h3>
-
-              <p className="text-slate-300 mt-2">
-                <strong>Amount:</strong> ${alloc.amount.toLocaleString()}
-              </p>
-
-              <p className="text-slate-500 text-sm mt-1">
-                {alloc.createdAt.toDateString()}
-              </p>
-
-              <div className="flex gap-3 mt-4">
-                <form action="/api/admin/investors/deallocate" method="POST">
-                  <input type="hidden" name="id" value={alloc.id} />
-                  <button className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg">
-                    Remove Allocation
-                  </button>
-                </form>
-
-                <Link
-                  href={`/admin/mortgages/${alloc.mortgageId}`}
-                  className="px-4 py-2 bg-neutral-700 rounded-md text-sm hover:bg-neutral-600 transition"
-                >
-                  View Loan
-                </Link>
+              <div className="flex flex-wrap justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold">
+                    {investment.deal.name}
+                  </h3>
+                  <p className="mt-1 text-sm text-slate-400">
+                    Deal #{investment.deal.id}
+                  </p>
+                  {investment.deal.summary && (
+                    <p className="mt-2 text-sm text-slate-500">
+                      {investment.deal.summary}
+                    </p>
+                  )}
+                </div>
+                <div className="text-right">
+                  <p className="font-semibold text-emerald-400">
+                    {money(investment.amount)}
+                  </p>
+                  <p className="mt-1 text-sm text-slate-400">
+                    {investment.status}
+                  </p>
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+              <p className="mt-4 text-xs text-slate-500">
+                Recorded {investment.createdAt.toLocaleDateString()}
+              </p>
+            </article>
+          ))
+        )}
+      </section>
+
+      <section className="space-y-4">
+        <h2 className="text-xl font-semibold">Capital Commitments</h2>
+
+        {investor.commitments.length === 0 ? (
+          <p className="rounded-xl border border-slate-800 bg-slate-900 p-5 text-slate-400">
+            No capital commitments have been recorded.
+          </p>
+        ) : (
+          investor.commitments.map((commitment) => (
+            <article
+              key={commitment.id}
+              className="flex flex-wrap justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900 p-5"
+            >
+              <div>
+                <p className="font-medium">
+                  Commitment #{commitment.id}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {commitment.createdAt.toLocaleDateString()}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="font-semibold">
+                  {money(commitment.amount)}
+                </p>
+                <p className="text-sm text-slate-400">
+                  {commitment.status}
+                </p>
+              </div>
+            </article>
+          ))
+        )}
       </section>
     </main>
   );

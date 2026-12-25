@@ -1,6 +1,6 @@
-"use client";
+﻿"use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 type PipelineApplication = {
   id: string;
@@ -26,116 +26,67 @@ export default function DashboardClient({
 }: {
   initialOfficer: LoanOfficerMe;
 }) {
-  const [me, setMe] = useState<LoanOfficerMe | null>(initialOfficer);
-  const [loading, setLoading] = useState(false);
+  const [me, setMe] = useState<LoanOfficerMe>(initialOfficer);
+  const [refreshing, setRefreshing] = useState(false);
 
-  // Load fresh data on mount
-  useEffect(() => {
-    async function load() {
-      const res = await fetch("/api/loan-officer/me");
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+
+    try {
+      const res = await fetch("/api/loan-officer/me", {
+        cache: "no-store",
+      });
+
+      if (!res.ok) return;
+
       const data = await res.json();
 
-      if (data.success) {
+      if (data.success && data.data) {
         setMe(data.data);
       }
+    } catch (error) {
+      console.error("Loan Officer dashboard refresh failed:", error);
+    } finally {
+      setRefreshing(false);
     }
-
-    load();
   }, []);
 
-  // Real-time SSE subscription
   useEffect(() => {
-    const es = new EventSource(`/api/loan-officer/events`);
+    const interval = window.setInterval(refresh, 60_000);
 
-    es.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-
-        if (!me) return;
-
-        // Document progress updates
-        if (data.type === "DOC_PROGRESS_UPDATED") {
-          setMe((prev) => {
-            if (!prev) return prev;
-            return {
-              ...prev,
-              loans: prev.loans.map((loan) =>
-                loan.id === data.applicationId
-                  ? {
-                      ...loan,
-                      docsRequired: data.docsRequired,
-                      docsSatisfied: data.docsSatisfied,
-                    }
-                  : loan
-              ),
-            };
-          });
-        }
-
-        // Underwriting status updates
-        if (data.type === "UNDERWRITING_UPDATED") {
-          setMe((prev) => {
-            if (!prev) return prev;
-            return {
-              ...prev,
-              loans: prev.loans.map((loan) =>
-                loan.id === data.applicationId
-                  ? { ...loan, uwStatus: data.case.status }
-                  : loan
-              ),
-            };
-          });
-        }
-
-        // Milestone updates
-        if (data.type === "MILESTONE_UPDATED") {
-          setMe((prev) => {
-            if (!prev) return prev;
-            return {
-              ...prev,
-              loans: prev.loans.map((loan) =>
-                loan.id === data.applicationId
-                  ? { ...loan, milestone: data.milestone }
-                  : loan
-              ),
-            };
-          });
-        }
-      } catch (e) {
-        console.error("Event parse error", e);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refresh();
       }
     };
 
-    es.onerror = () => es.close();
-    return () => es.close();
-  }, [me]);
+    document.addEventListener("visibilitychange", handleVisibility);
 
-  if (!me) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-950 text-red-400">
-        <p>Unable to load loan officer profile.</p>
-      </div>
-    );
-  }
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [refresh]);
 
   return (
     <main className="min-h-screen bg-slate-950 text-white p-10">
       <div className="max-w-6xl mx-auto space-y-10">
-        {/* Header */}
         <section className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold">Loan Officer Dashboard</h1>
             <p className="text-slate-400 mt-2">
-              {me.fullName} • {me.email}
+              {me.fullName} {"•"} {me.email}
             </p>
           </div>
           <div className="text-right">
             <p className="text-sm text-slate-400">Total Applications</p>
             <p className="text-2xl font-semibold">{me.loans.length}</p>
+            <p className="text-xs text-slate-500 mt-1">
+              {refreshing ? "Refreshing..." : "Auto-refresh every 60 seconds"}
+            </p>
           </div>
         </section>
 
-        {/* Pipeline */}
         <section className="space-y-4">
           <h2 className="text-xl font-semibold">Your Pipeline</h2>
 
@@ -148,8 +99,11 @@ export default function DashboardClient({
               {me.loans.map((loan) => {
                 const docsPercent =
                   loan.docsRequired > 0
-                    ? Math.round(
-                        (loan.docsSatisfied / loan.docsRequired) * 100
+                    ? Math.min(
+                        100,
+                        Math.round(
+                          (loan.docsSatisfied / loan.docsRequired) * 100
+                        )
                       )
                     : 0;
 
@@ -171,7 +125,7 @@ export default function DashboardClient({
                       <p className="text-sm mt-1">
                         Loan Amount:{" "}
                         <span className="text-blue-400">
-                          {loan.loanAmount
+                          {loan.loanAmount != null
                             ? `$${loan.loanAmount.toLocaleString()}`
                             : "N/A"}
                         </span>

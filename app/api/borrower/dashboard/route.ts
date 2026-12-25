@@ -1,87 +1,95 @@
 import { NextResponse } from "next/server";
-import { getPrisma } from "@/lib/prisma";
-import jwt from "jsonwebtoken";
+import { auth } from "@/lib/auth";
+import { getPrisma } from "@/lib/db/prisma";
 
-const JWT_SECRET = process.env.JWT_SECRET!;
+export const dynamic = "force-dynamic";
 
-export async function GET(req: Request) {
-  // Extract borrower JWT from cookie
-  const cookieHeader = req.headers.get("cookie") ?? "";
-  const token = cookieHeader
-    .split(";")
-    .map((c) => c.trim())
-    .find((c) => c.startsWith("borrower_token="))
-    ?.split("=")[1];
-
-  if (!token) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  let borrowerId: string;
-
+export async function GET() {
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as any;
-    borrowerId = payload.sub;
-  } catch {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+    const session = await auth();
 
-  const prisma = getPrisma();
+    if (!session || session.role !== "BORROWER" || !session.borrowerId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
-  // Fetch borrower profile
-  const borrower = await prisma.borrower.findUnique({
-    where: { id: borrowerId },
-    select: {
-      id: true,
-      email: true,
-      firstName: true,
-      lastName: true,
-      createdAt: true,
-    },
-  });
+    const prisma = await getPrisma();
 
-  if (!borrower) {
-    return NextResponse.json({ error: "Borrower not found" }, { status: 404 });
-  }
-
-  // Fetch latest application
-  const latestApplication = await prisma.application.findFirst({
-    where: { borrowerId },
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true,
-      loanAmount: true,
-      income: true,
-      employer: true,
-      rent: true,
-      city: true,
-      dti: true,
-      status: true,
-      createdAt: true,
-    },
-  });
-
-  // Fetch latest score (risk, fraud, impulsiveness)
-  let latestScore = null;
-
-  if (latestApplication) {
-    latestScore = await prisma.borrowerScore.findFirst({
-      where: { applicationId: latestApplication.id },
-      orderBy: { createdAt: "desc" },
+    const borrower = await prisma.borrower.findFirst({
+      where: {
+        id: session.borrowerId,
+        userId: session.userId,
+      },
       select: {
         id: true,
-        fraudScore: true,
-        riskScore: true,
-        impulsivenessScore: true,
+        email: true,
+        firstName: true,
+        lastName: true,
         createdAt: true,
       },
     });
-  }
 
-  return NextResponse.json({
-    success: true,
-    borrower,
-    latestApplication,
-    latestScore,
-  });
+    if (!borrower) {
+      return NextResponse.json(
+        { error: "Borrower not found" },
+        { status: 404 }
+      );
+    }
+
+    const applications = await prisma.application.findMany({
+      where: { borrowerId: borrower.id },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        loanAmount: true,
+        loanPurpose: true,
+        incomeMonthly: true,
+        incomeAnnual: true,
+        employer: true,
+        pitiMonthly: true,
+        propertyCity: true,
+        status: true,
+        milestone: true,
+        stage: true,
+        createdAt: true,
+        underwriting: {
+          select: {
+            dti: true,
+            decision: true,
+            status: true,
+            riskScore: true,
+            fraudScore: true,
+            ausFinding: true,
+          },
+        },
+        ScoringResult: {
+          select: {
+            id: true,
+            fraudScore: true,
+            riskScore: true,
+            impulsivenessScore: true,
+            signals: true,
+            createdAt: true,
+          },
+        },
+      },
+    });
+
+    const latestApplication = applications[0] ?? null;
+    const latestScore = latestApplication?.ScoringResult ?? null;
+
+    return NextResponse.json({
+      success: true,
+      borrower,
+      applications,
+      latestApplication,
+      latestScore,
+    });
+  } catch (error) {
+    console.error("Borrower dashboard load failed:", error);
+
+    return NextResponse.json(
+      { error: "Failed to load borrower dashboard" },
+      { status: 500 }
+    );
+  }
 }

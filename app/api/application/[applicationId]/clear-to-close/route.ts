@@ -1,52 +1,75 @@
-import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+﻿import { NextResponse } from "next/server";
+import { getSession } from "@/lib/session";
+import { getPrisma } from "@/lib/db/prisma";
+import { getAccessibleApplication } from "@/lib/api/application-access";
 import { recomputeAll } from "@/lib/milestoneEngine";
 
-export const dynamic = "force-dynamic";
-
 export async function POST(
-  _req: Request,
-  { params }: { params: { applicationId: string } }
+  _request: Request,
+  { params }: { params: Promise<{ applicationId: string }> }
 ) {
-  const { applicationId } = params;
+  try {
+    const session = await getSession();
 
-  const app = await prisma.application.findUnique({
-    where: { id: applicationId },
-    include: { underwritingCase: true, pipelineOutput: true },
-  });
+    if (!session) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
 
-  if (!app) {
-    return NextResponse.json(
-      { success: false, error: "Application not found" },
-      { status: 404 }
-    );
-  }
+    if (!["ADMIN", "OWNER", "UNDERWRITER"].includes(session.role)) {
+      return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
+    }
 
-  const po = app.pipelineOutput;
-  const docsComplete =
-    po && po.docsRequired > 0 && po.docsSatisfied === po.docsRequired;
+    const { applicationId } = await params;
+    const application = await getAccessibleApplication(applicationId, session);
 
-  const approved = app.underwritingCase?.decision === "APPROVE";
+    if (!application) {
+      return NextResponse.json({ success: false, error: "Application not found" }, { status: 404 });
+    }
 
-  if (!approved || !docsComplete) {
-    return NextResponse.json(
-      {
+    const prisma = await getPrisma();
+
+    const underwriting = await prisma.underwritingCase.findUnique({
+      where: { applicationId },
+      select: { decision: true },
+    });
+
+    if (underwriting?.decision !== "APPROVE") {
+      return NextResponse.json({
         success: false,
-        error: "Cannot mark Clear to Close until approved and docs complete",
+        error: "Cannot mark Clear to Close without an approved underwriting decision",
+      }, { status: 400 });
+    }
+
+    const requiredDocuments = await prisma.documentRequirement.count({
+      where: { applicationId, required: true },
+    });
+
+    const outstandingDocuments = await prisma.documentRequirement.count({
+      where: { applicationId, required: true, satisfied: false },
+    });
+
+    if (requiredDocuments === 0 || outstandingDocuments > 0) {
+      return NextResponse.json({
+        success: false,
+        error: "Cannot mark Clear to Close until all required document requirements are satisfied",
+        requiredDocuments,
+        outstandingDocuments,
+      }, { status: 400 });
+    }
+
+    const updated = await prisma.application.update({
+      where: { id: applicationId },
+      data: {
+        status: "CLEAR_TO_CLOSE",
+        milestone: "Clear to Close",
       },
-      { status: 400 }
-    );
+    });
+
+    await recomputeAll(applicationId);
+
+    return NextResponse.json({ success: true, application: updated });
+  } catch (error) {
+    console.error("Clear to Close Error:", error);
+    return NextResponse.json({ success: false, error: "Internal Server Error" }, { status: 500 });
   }
-
-  const updated = await prisma.application.update({
-    where: { id: applicationId },
-    data: {
-      status: "CLEAR_TO_CLOSE",
-      milestone: "Clear to Close",
-    },
-  });
-
-  await recomputeAll(applicationId);
-
-  return NextResponse.json({ success: true, application: updated });
 }

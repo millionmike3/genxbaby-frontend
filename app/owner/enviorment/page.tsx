@@ -1,5 +1,6 @@
 // app/owner/environment/page.tsx
 import { EnvironmentDAL } from "@/lib/dal/environment";
+export const dynamic = "force-dynamic";
 
 export default async function OwnerEnvironmentPage() {
   const readings = await EnvironmentDAL.getHeatmap();

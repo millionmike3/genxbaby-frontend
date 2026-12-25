@@ -1,35 +1,125 @@
-import { NextRequest, NextResponse } from "next/server";
-import { InvestorAnalyticsDAL } from "@/lib/dal/investorAnalytics";
-import { computeInvestorAnalytics } from "@/lib/engines/investorAnalytics";
-import { DocumentDAL } from "@/lib/dal/document";
+﻿import { NextResponse, type NextRequest } from "next/server";
+import { auth } from "@/lib/auth";
+import { getPrisma } from "@/lib/prisma";
 
-export async function POST(request: NextRequest, { params }: { params: Record<string, string> }) {
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
+
+export async function POST(
+  _request: NextRequest,
+  { params }: RouteContext
+) {
   try {
-    const { id } = params;
+    const session = await auth();
 
-    const portfolio = await InvestorAnalyticsDAL.getPortfolio(id);
-    const analytics = computeInvestorAnalytics(portfolio);
+    if (!session || session.role !== "INVESTOR" || !session.userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
-    const url = await generateInvestorReport(analytics);
+    const { id } = await params;
+    const prisma = await getPrisma();
 
-    const doc = await DocumentDAL.create({
-      investorId: id,
-      name: "Investor Analytics Report",
-      type: "investor-report",
-      url,
+    const investor = await prisma.investor.findFirst({
+      where: { userId: session.userId },
+      select: { id: true, name: true },
     });
 
-    return NextResponse.json({ data: doc });
-  } catch (err) {
-    console.error("Investor Report Generation Error:", err);
+    if (!investor || (id !== "me" && id !== investor.id)) {
+      return NextResponse.json({ error: "Investor not found" }, { status: 404 });
+    }
+
+    const onboarding = await prisma.investorOnboarding.findFirst({
+      where: { investorId: investor.id },
+      orderBy: { createdAt: "desc" },
+      select: { status: true },
+    });
+
+    if (onboarding?.status !== "APPROVED") {
+      return NextResponse.json(
+        { error: "Approved investor onboarding is required" },
+        { status: 403 }
+      );
+    }
+
+    const [investments, commitments, fundingRequests] = await Promise.all([
+      prisma.investment.findMany({
+        where: { investorId: investor.id },
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          amount: true,
+          status: true,
+          createdAt: true,
+          deal: { select: { id: true, name: true } },
+        },
+      }),
+      prisma.commitment.findMany({
+        where: { investorId: investor.id },
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          amount: true,
+          status: true,
+          createdAt: true,
+        },
+      }),
+      prisma.fundingRequest.findMany({
+        where: { investorId: investor.id },
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          amount: true,
+          type: true,
+          status: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
+    const totalInvested = investments.reduce(
+      (sum, item) => sum + item.amount,
+      0
+    );
+    const totalCommitted = commitments.reduce(
+      (sum, item) => sum + item.amount,
+      0
+    );
 
     return NextResponse.json(
-      { error: "Internal Server Error" },
+      {
+        data: {
+          reportType: "INVESTOR_PORTFOLIO_SUMMARY",
+          generatedAt: new Date().toISOString(),
+          investor: { name: investor.name },
+          summary: {
+            totalInvested,
+            totalCommitted,
+            investmentCount: investments.length,
+            commitmentCount: commitments.length,
+            fundingRequestCount: fundingRequests.length,
+            pendingFundingRequestCount: fundingRequests.filter(
+              (item) => item.status === "PENDING"
+            ).length,
+          },
+          investments,
+          commitments,
+          fundingRequests,
+          documentGenerated: false,
+          message:
+            "This is a live portfolio report payload. PDF generation and document storage are not yet connected.",
+        },
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (error) {
+    console.error("Investor report generation error:", error);
+    return NextResponse.json(
+      { error: "Unable to generate investor report" },
       { status: 500 }
     );
   }
-}
-
-async function generateInvestorReport(analytics: any) {
-  return `https://storage.example.com/investor/${crypto.randomUUID()}.pdf`;
 }

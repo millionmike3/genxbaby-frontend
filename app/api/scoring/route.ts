@@ -21,8 +21,7 @@ interface AuthSession {
 }
 
 export async function POST(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  request: NextRequest
 ) {
   const user = (await auth(request)) as AuthSession | null;
 

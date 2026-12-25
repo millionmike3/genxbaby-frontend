@@ -1,6 +1,36 @@
-// genxbaby-frontend/services/bluetooth-engine/index.ts
+﻿import { getPrisma } from "@/lib/db/prisma";
+import type { Prisma } from "@prisma/client";
 
-import { getPrisma } from "@/lib/db/prisma";
+type MetadataRecord = Record<string, unknown>;
+
+function metadataRecord(value: Prisma.JsonValue | null): MetadataRecord {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as MetadataRecord;
+  }
+  return {};
+}
+
+function metadataText(
+  metadata: MetadataRecord,
+  keys: string[]
+): string | null {
+  for (const key of keys) {
+    const value = metadata[key];
+    if (typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
+  }
+  return null;
+}
+
+function normalizeSeverity(value: unknown): "LOW" | "MEDIUM" | "HIGH" {
+  if (typeof value !== "string") return "LOW";
+
+  const severity = value.toUpperCase();
+  if (severity === "HIGH" || severity === "CRITICAL") return "HIGH";
+  if (severity === "MEDIUM" || severity === "WARNING") return "MEDIUM";
+  return "LOW";
+}
 
 // -------------------------------------------------------------
 // HEATMAP DATA
@@ -9,7 +39,7 @@ export async function getBluetoothHeatmapData() {
   const prisma = await getPrisma();
 
   const events = await prisma.bluetoothEvent.findMany({
-    orderBy: { timestamp: "desc" },
+    orderBy: { createdAt: "desc" },
   });
 
   const map = new Map<
@@ -17,20 +47,25 @@ export async function getBluetoothHeatmapData() {
     { name: string; count: number; lastSeen: Date }
   >();
 
-  for (const e of events) {
-    const key = e.name || "Unknown Device";
-    const existing = map.get(key);
+  for (const event of events) {
+    const metadata = metadataRecord(event.metadata);
+    const name =
+      metadataText(metadata, ["name", "deviceName", "device_name"]) ??
+      event.deviceId ??
+      "Unknown Device";
+
+    const existing = map.get(name);
 
     if (!existing) {
-      map.set(key, {
-        name: key,
+      map.set(name, {
+        name,
         count: 1,
-        lastSeen: e.timestamp,
+        lastSeen: event.createdAt,
       });
     } else {
       existing.count += 1;
-      if (e.timestamp > existing.lastSeen) {
-        existing.lastSeen = e.timestamp;
+      if (event.createdAt > existing.lastSeen) {
+        existing.lastSeen = event.createdAt;
       }
     }
   }
@@ -39,23 +74,30 @@ export async function getBluetoothHeatmapData() {
 }
 
 // -------------------------------------------------------------
-// ALERTS DATA  (REQUIRED BY alerts/route.ts)
+// ALERTS DATA
 // -------------------------------------------------------------
 export async function getBluetoothAlerts() {
   const prisma = await getPrisma();
 
   const alerts = await prisma.bluetoothAlert.findMany({
-    orderBy: { timestamp: "desc" },
+    orderBy: { createdAt: "desc" },
     take: 100,
   });
 
-  return alerts.map((a) => ({
-    id: a.id,
-    severity: a.severity,
-    message: a.message,
-    deviceId: a.deviceId,
-    timestamp: a.timestamp,
-  }));
+  return alerts.map((alert) => {
+    const metadata = metadataRecord(alert.metadata);
+
+    return {
+      id: alert.id,
+      severity: normalizeSeverity(metadata.severity),
+      message:
+        metadataText(metadata, ["message", "description"]) ??
+        alert.alertType ??
+        "Bluetooth alert",
+      deviceId: alert.deviceId ?? undefined,
+      timestamp: alert.createdAt.getTime(),
+    };
+  });
 }
 
 // -------------------------------------------------------------
@@ -72,8 +114,8 @@ export async function getAdminBluetoothSummary({
 }) {
   const prisma = await getPrisma();
 
-  let eventWhere: any = {};
-  let alertWhere: any = {};
+  const eventWhere: Prisma.BluetoothEventWhereInput = {};
+  const alertWhere: Prisma.BluetoothAlertWhereInput = {};
 
   if (range) {
     const now = new Date();
@@ -81,14 +123,14 @@ export async function getAdminBluetoothSummary({
       range === "24h"
         ? new Date(now.getTime() - 24 * 60 * 60 * 1000)
         : range === "7d"
-        ? new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
-        : range === "30d"
-        ? new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
-        : null;
+          ? new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+          : range === "30d"
+            ? new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+            : null;
 
     if (since) {
-      eventWhere.timestamp = { gte: since };
-      alertWhere.timestamp = { gte: since };
+      eventWhere.createdAt = { gte: since };
+      alertWhere.createdAt = { gte: since };
     }
   }
 
@@ -100,8 +142,9 @@ export async function getAdminBluetoothSummary({
       excellent: [-54, -40],
     };
 
-    if (signalMap[signal]) {
-      const [min, max] = signalMap[signal];
+    const bounds = signalMap[signal];
+    if (bounds) {
+      const [min, max] = bounds;
       eventWhere.rssi = { gte: min, lte: max };
     }
   }
@@ -120,14 +163,14 @@ export async function getAdminBluetoothSummary({
   const latestEvent = includeEvents
     ? await prisma.bluetoothEvent.findFirst({
         where: eventWhere,
-        orderBy: { timestamp: "desc" },
+        orderBy: { createdAt: "desc" },
       })
     : null;
 
   const latestAlert = includeAlerts
     ? await prisma.bluetoothAlert.findFirst({
         where: alertWhere,
-        orderBy: { timestamp: "desc" },
+        orderBy: { createdAt: "desc" },
       })
     : null;
 

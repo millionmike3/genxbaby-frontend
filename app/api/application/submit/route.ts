@@ -6,8 +6,7 @@ import { keccak256 } from "js-sha3";
 import { randomUUID } from "crypto";
 
 export async function POST(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  request: NextRequest
 ) {
   try {
     // Load Prisma at runtime (server-only)

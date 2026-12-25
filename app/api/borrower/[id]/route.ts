@@ -1,21 +1,32 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 import { DAL } from "@/lib/dal";
 
-export async function GET(request: NextRequest, { params }: { params: Record<string, string> }) {
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
-    const { id } = params;
+    const { id } = await params;
 
-    const borrower = await DAL.Borrower.Basic.getById(id);
-    const apps = await DAL.Borrower.Applications.getWithApplications(id);
-    const analytics = await DAL.Borrower.Scores.getAnalytics(id);
+    const [borrower, apps, analytics] = await Promise.all([
+      DAL.Borrower.Basic.getById(id),
+      DAL.Borrower.Applications.getWithApplications(id),
+      DAL.Borrower.Scores.getAnalytics(id),
+    ]);
+
+    if (!borrower) {
+      return NextResponse.json(
+        { success: false, error: "Borrower not found" },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json({
       success: true,
-      data: { borrower, apps, analytics }
+      data: { borrower, apps, analytics },
     });
-  } catch (err) {
-    console.error("Borrower API Error:", err);
-
+  } catch (error) {
+    console.error("Borrower API Error:", error);
     return NextResponse.json(
       { success: false, error: "Internal Server Error" },
       { status: 500 }

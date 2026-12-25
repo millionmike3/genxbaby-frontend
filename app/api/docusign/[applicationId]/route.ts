@@ -1,26 +1,92 @@
-import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+﻿import { NextResponse } from "next/server";
+import {
+  requireApplicationDocumentAccess,
+  applicationAccessErrorResponse,
+} from "@/lib/dal/application-document-access";
 import { sendDocuSignEnvelope } from "@/lib/docusign";
 
-export const dynamic = "force-dynamic";
+type RouteContext = {
+  params: Promise<{ applicationId: string }>;
+};
 
 export async function POST(
-  req: Request,
-  { params }: { params: { applicationId: string } }
+  request: Request,
+  { params }: RouteContext
 ) {
-  const appId = params.applicationId;
-  const body = await req.json();
-  const { recipientEmail, recipientName } = body;
+  try {
+    const { applicationId } = await params;
 
-  const docs = await prisma.documentRequirement.findMany({
-    where: { applicationId: appId, includeInClosing: true },
-  });
+    if (!applicationId) {
+      return NextResponse.json(
+        { success: false, error: "Missing application ID" },
+        { status: 400 }
+      );
+    }
 
-  const payloadDocs = docs
-    .map((d) => (d.fileUrl ? { name: d.label, url: d.fileUrl } : null))
-    .filter(Boolean) as { name: string; url: string }[];
+    const { prisma, session } =
+      await requireApplicationDocumentAccess(applicationId);
 
-  await sendDocuSignEnvelope(appId, recipientEmail, recipientName, payloadDocs);
+    if (session.role === "BORROWER") {
+      return NextResponse.json(
+        { success: false, error: "Forbidden" },
+        { status: 403 }
+      );
+    }
 
-  return NextResponse.json({ success: true });
+    const body = await request.json().catch(() => null);
+    const recipientEmail = body?.recipientEmail;
+    const recipientName = body?.recipientName;
+
+    if (
+      typeof recipientEmail !== "string" ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail) ||
+      typeof recipientName !== "string" ||
+      !recipientName.trim()
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Valid recipient name and email are required" },
+        { status: 400 }
+      );
+    }
+
+    const docs = await prisma.documentRequirement.findMany({
+      where: {
+        applicationId,
+        includeInClosing: true,
+      },
+    });
+
+    const payloadDocs = docs
+      .filter(
+        (document): document is typeof document & { fileUrl: string } =>
+          Boolean(document.fileUrl)
+      )
+      .map((document) => ({
+        name: document.label,
+        url: document.fileUrl,
+      }));
+
+    if (payloadDocs.length === 0) {
+      return NextResponse.json(
+        { success: false, error: "No closing documents are available" },
+        { status: 409 }
+      );
+    }
+
+    await sendDocuSignEnvelope(
+      applicationId,
+      recipientEmail,
+      recipientName.trim(),
+      payloadDocs
+    );
+
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    const result = applicationAccessErrorResponse(error);
+
+    return NextResponse.json(
+      { success: false, error: result.error },
+      { status: result.status }
+    );
+  }
 }

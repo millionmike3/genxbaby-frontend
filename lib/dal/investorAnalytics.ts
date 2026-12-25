@@ -1,24 +1,31 @@
-import { getPrisma } from "@/lib/db/prisma";
+﻿import { getPrisma } from "@/lib/prisma";
 
 export const InvestorAnalyticsDAL = {
   async getPortfolio(investorId: string) {
     const prisma = await getPrisma();
 
-    return prisma.application.findMany({
-      where: { investorId },
-      include: {
-        aiScoring: {
-          orderBy: { createdAt: "desc" },
-          take: 1,
-        },
-        fraudEvents: {
-          orderBy: { createdAt: "desc" },
-          take: 1,
-        },
-        pricing: true,
-        underwriting: true,
-        servicing: true,
-      },
-    });
+    const [investments, commitments, fundingRequests] = await Promise.all([
+      prisma.investment.findMany({
+        where: { investorId },
+        orderBy: { createdAt: "desc" },
+        include: { deal: { select: { id: true, name: true } } },
+      }),
+      prisma.commitment.findMany({
+        where: { investorId },
+        orderBy: { createdAt: "desc" },
+      }),
+      prisma.fundingRequest.findMany({
+        where: { investorId },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+
+    return {
+      investments,
+      commitments,
+      fundingRequests,
+      totalInvested: investments.reduce((sum, item) => sum + item.amount, 0),
+      totalCommitted: commitments.reduce((sum, item) => sum + item.amount, 0),
+    };
   },
 };

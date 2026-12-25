@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { keccak256, stringToBytes } from "viem";
 import { CONTRACT_ADDRESS } from "@/lib/blockchain";
 
@@ -29,8 +29,7 @@ function buildMerkleRoot(leaves: string[]) {
 export const dynamic = "force-dynamic";
 
 export async function POST(
-  request: NextRequest,
-  { params }: { params: Record<string, string> }
+  request: NextRequest
 ) {
   try {
     const { prisma } = await import("@/lib/prisma");
