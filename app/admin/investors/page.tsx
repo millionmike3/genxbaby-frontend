@@ -1,5 +1,6 @@
 ﻿import Link from "next/link";
 import { getPrisma } from "@/lib/prisma";
+export const dynamic = "force-dynamic";
 
 function money(value: number) {
   return `$${value.toLocaleString("en-US", {
