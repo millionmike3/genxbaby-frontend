@@ -5,6 +5,7 @@ import UnderwriterUPIScoreCard from "@/app/owner/underwriting/components/Underwr
 import UnderwriterRiskAlignmentChart from "@/app/owner/underwriting/components/UnderwriterRiskAlignmentChart";
 import UnderwriterFraudAlignmentChart from "@/app/owner/underwriting/components/UnderwriterFraudAlignmentChart";
 import UnderwriterPerformanceDashboard from "@/app/owner/underwriting/components/UnderwriterPerformanceDashboard";
+export const dynamic = "force-dynamic";
 
 export default async function UnderwriterPerformancePage() {
   const prisma = getPrisma();
