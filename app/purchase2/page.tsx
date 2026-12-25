@@ -9,12 +9,24 @@ export default function PurchasePage() {
   const sendEmail = async (e) => {
     e.preventDefault();
 
-    await fetch("/api/contact-purchase", {
-      method: "POST",
-      body: JSON.stringify(form),
-    });
+    try {
+      const response = await fetch("/api/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...form, inquiryType: "purchase" }),
+      });
 
-    alert("Message sent!");
+      const result = await response.json();
+
+      if (!response.ok || !result.ok) {
+        throw new Error(result.error || "Your message could not be submitted.");
+      }
+
+      alert("Your purchase inquiry was submitted successfully.");
+      setForm({ name: "", email: "", message: "" });
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Submission failed. Please try again.");
+    }
   };
 
   return (
