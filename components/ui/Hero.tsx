@@ -50,20 +50,21 @@ export default function Hero() {
       <div className="relative mx-auto flex w-full max-w-7xl flex-col items-center text-center">
 
         {/* ANIMATED GENXBABY WORDMARK — NO SEPARATE LOGO */}
+       
         <motion.h1
           variants={reveal}
           initial="hidden"
           animate="visible"
           transition={transition(0.15)}
-          className="flex items-center justify-center whitespace-nowrap text-5xl font-extrabold leading-none tracking-[-0.065em] sm:text-7xl md:text-8xl lg:text-[7.5rem]"
-          aria-label="GenXBaby"
+          className="flex items-center justify-center whitespace-nowrap text-5xl font-extrabold leading-none tracking-[-0.045em] sm:text-7xl md:text-8xl lg:text-[7.5rem]"
+          aria-label="Gen X Baby"
         >
-          <span className="text-white drop-shadow-[0_0_20px_rgba(255,255,255,0.12)]">
+          <span className="mr-[0.16em] text-white drop-shadow-[0_0_20px_rgba(255,255,255,0.12)]">
             GEN
           </span>
 
           <motion.span
-            className="relative mx-[1px] text-[#27f0bd] drop-shadow-[0_0_25px_rgba(39,240,189,0.8)]"
+            className="relative mx-[0.08em] text-[#27f0bd] drop-shadow-[0_0_25px_rgba(39,240,189,0.8)]"
             animate={
               shouldReduceMotion
                 ? { opacity: 1 }
@@ -85,10 +86,11 @@ export default function Hero() {
             X
           </motion.span>
 
-          <span className="text-white drop-shadow-[0_0_20px_rgba(255,255,255,0.12)]">
+          <span className="ml-[0.16em] text-white drop-shadow-[0_0_20px_rgba(255,255,255,0.12)]">
             BABY
           </span>
         </motion.h1>
+
 
         {/* PLATFORM INDICATOR */}
         <motion.div
