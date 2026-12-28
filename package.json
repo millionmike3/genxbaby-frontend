@@ -55,7 +55,8 @@
     "resend": "^6.34.1",
     "valtio": "^2.3.2",
     "viem": "^1.21.4",
-    "wagmi": "^1.4.13"
+    "wagmi": "^1.4.13",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@types/d3": "^7.4.3",

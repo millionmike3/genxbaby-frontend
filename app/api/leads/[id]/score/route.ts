@@ -1,36 +1,34 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getPrisma } from "@/lib/db/prisma";
+
+import { NextResponse } from "next/server";
+import { calculateAndPersistLeadScore } from "@/lib/services/leads/scoring";
 
 export async function POST(
-  request: NextRequest,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id: leadId } = await params;
-    const body = await request.json();
+    const { id } = await params;
+    const result = await calculateAndPersistLeadScore(id);
 
-    if (!body || typeof body !== "object") {
+    if (!result) {
       return NextResponse.json(
-        { error: "Invalid request body" },
-        { status: 400 }
+        { error: "Lead not found" },
+        { status: 404 }
       );
     }
 
-    // Example scoring logic — replace with your own
-    const score = Math.floor(Math.random() * 100);
-
     return NextResponse.json(
+      { success: true, ...result },
       {
-        success: true,
-        score,
-      },
-      { status: 200 }
+        status: 200,
+        headers: { "Cache-Control": "private, no-store" },
+      }
     );
   } catch (error) {
-    console.error("POST /api/leads/[id]/score error:", error);
+    console.error("Lead scoring failed:", error);
 
     return NextResponse.json(
-      { error: "Failed to calculate score" },
+      { error: "Failed to calculate lead score" },
       { status: 500 }
     );
   }

@@ -1,39 +1,90 @@
+
 import { NextRequest, NextResponse } from "next/server";
-import { LeadContactAttempt } from "@/lib/types/lead-contact";
+import { getPrisma } from "@/lib/db/prisma";
 
-// Replace with your DB logic
-async function logContactAttempt(
-  leadId: string,
-  attempt: LeadContactAttempt
+export const dynamic = "force-dynamic";
+
+const CHANNELS = ["phone", "sms", "email", "in_person", "other"] as const;
+const OUTCOMES = [
+  "no_answer",
+  "left_voicemail",
+  "connected",
+  "follow_up_scheduled",
+] as const;
+
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
 ) {
-  return;
-}
-
-export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id: leadId } = await params;
     const body = await request.json();
 
-    const attempt: LeadContactAttempt = {
-      id: crypto.randomUUID(),
-      leadId,
-      channel: body.channel,
-      outcome: body.outcome,
-      notes: body.notes,
-      timestamp: new Date(),
-    };
+    if (
+      typeof body.channel !== "string" ||
+      !CHANNELS.includes(body.channel as (typeof CHANNELS)[number])
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Invalid contact channel" },
+        { status: 400 }
+      );
+    }
 
-    await logContactAttempt(leadId, attempt);
+    if (
+      typeof body.outcome !== "string" ||
+      !OUTCOMES.includes(body.outcome as (typeof OUTCOMES)[number])
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Invalid contact outcome" },
+        { status: 400 }
+      );
+    }
 
-    return NextResponse.json({
-      success: true,
-      message: "Contact attempt logged",
-      attempt,
+    const notes =
+      typeof body.notes === "string" ? body.notes.trim() : "";
+
+    if (notes.length > 4000) {
+      return NextResponse.json(
+        { success: false, error: "Notes cannot exceed 4,000 characters" },
+        { status: 400 }
+      );
+    }
+
+    const prisma = await getPrisma();
+
+    const lead = await prisma.lead.findUnique({
+      where: { id: leadId },
+      select: { id: true },
     });
-  } catch (err) {
-    console.error("Contact logging failed:", err);
+
+    if (!lead) {
+      return NextResponse.json(
+        { success: false, error: "Lead not found" },
+        { status: 404 }
+      );
+    }
+
+    const attempt = await prisma.contactAttempt.create({
+      data: {
+        leadId,
+        channel: body.channel,
+        outcome: body.outcome,
+        notes: notes || null,
+      },
+    });
+
     return NextResponse.json(
-      { error: "Failed to log contact attempt" },
+      { success: true, attempt },
+      {
+        status: 201,
+        headers: { "Cache-Control": "private, no-store" },
+      }
+    );
+  } catch (error) {
+    console.error("Lead contact logging failed:", error);
+
+    return NextResponse.json(
+      { success: false, error: "Failed to log contact attempt" },
       { status: 500 }
     );
   }

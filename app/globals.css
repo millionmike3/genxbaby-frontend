@@ -110,3 +110,12 @@ html, body {
 .pulse-green {
   animation: pulse-green 3s infinite;
 }
+/* Lead contact form dropdown readability */
+.lead-contact-select {
+  color-scheme: dark;
+}
+
+.lead-contact-select option {
+  color: #111827 !important;
+  background-color: #ffffff !important;
+}

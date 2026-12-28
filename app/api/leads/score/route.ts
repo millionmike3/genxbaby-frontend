@@ -1,35 +1,45 @@
-import { NextRequest, NextResponse } from "next/server";
 
-// Example scoring logic — replace with your own
-function calculateLeadScore(data: any): number {
-  return Math.floor(Math.random() * 100);
-}
+import { NextRequest, NextResponse } from "next/server";
+import { calculateAndPersistLeadScore } from "@/lib/services/leads/scoring";
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body: unknown = await request.json();
 
-    if (!body || typeof body !== "object") {
+    if (
+      typeof body !== "object" ||
+      body === null ||
+      !("leadId" in body) ||
+      typeof body.leadId !== "string" ||
+      !body.leadId.trim()
+    ) {
       return NextResponse.json(
-        { error: "Invalid request body" },
+        { error: "A valid leadId is required" },
         { status: 400 }
       );
     }
 
-    const score = calculateLeadScore(body);
+    const result = await calculateAndPersistLeadScore(body.leadId);
+
+    if (!result) {
+      return NextResponse.json(
+        { error: "Lead not found" },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json(
+      { success: true, ...result },
       {
-        success: true,
-        score,
-      },
-      { status: 200 }
+        status: 200,
+        headers: { "Cache-Control": "private, no-store" },
+      }
     );
   } catch (error) {
-    console.error("POST /api/leads/score error:", error);
+    console.error("Lead scoring failed:", error);
 
     return NextResponse.json(
-      { error: "Failed to calculate score" },
+      { error: "Failed to calculate lead score" },
       { status: 500 }
     );
   }
